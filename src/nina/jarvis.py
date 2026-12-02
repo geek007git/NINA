@@ -167,7 +167,14 @@ class Jarvis:
         original = re.sub(r"\s+please[.!?]?$", "", _POLITE.sub("", original), flags=re.I).strip()
         standby = text in _STANDBY or text.startswith(("don't ", "do not "))
         literal_name = self._awaiting_name and not address
-        if confidence < 0.70 and (not literal_name or standby or text in _STOP):
+        # Two-word navigation phrases can score lower than an addressed phrase.
+        # Relax confidence only for a fixed browser shortcut inside an awake exchange.
+        navigation = desktop_language.FIXED.get(text)
+        short_followup = (
+            not address and navigation is not None and navigation[0] == "chrome_control"
+        )
+        threshold = 0.65 if short_followup else 0.70
+        if confidence < threshold and (not literal_name or standby or text in _STOP):
             return None
         if text in _STOP:
             self.finished = True

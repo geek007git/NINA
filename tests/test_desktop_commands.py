@@ -30,6 +30,8 @@ from nina.jarvis import Jarvis
         ("scroll down", "chrome_control", "scroll down"),
         ("go back", "chrome_control", "back"),
         ("new tab", "chrome_control", "new tab"),
+        ("open a new tab", "chrome_control", "new tab"),
+        ("switch to the previous tab", "chrome_control", "previous tab"),
         ("list links", "chrome_links", ""),
         ("follow link API Guide", "chrome_link", "API Guide"),
         ("click Download", "chrome_link", "Download"),
@@ -53,6 +55,20 @@ def test_spoken_desktop_request(monkeypatch, spoken, action, value):
     dispatch.assert_called_once_with(
         dialog.settings.windows, action, **({"query": value} if value else {})
     )
+    dialog.close()
+
+
+def test_short_navigation_confidence_applies_only_to_an_awake_browser_followup(monkeypatch):
+    run = Mock(return_value=DesktopResult("sent"))
+    monkeypatch.setattr(windows, "run_action", run)
+    dialog = Jarvis(load_settings({}, require_credentials=False))
+    assert dialog.hear("new tab", 0.68) is None
+    assert dialog.hear("Nina, new tab", 0.68) is None
+    assert dialog.hear("Nina") == "Yes, Shan?"
+    assert dialog.hear("new tab", 0.68) == "sent"
+    assert dialog.hear("click Download", 0.68) is None
+    assert dialog.hear("new tab", 0.5) is None
+    run.assert_called_once_with(dialog.settings.windows, "chrome_control", query="new tab")
     dialog.close()
 
 

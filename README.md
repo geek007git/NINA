@@ -83,7 +83,7 @@ Keep that process running while you use other apps. Say **“Nina”** to wake i
 | --- | --- |
 | “Nina, open Word.” → “Switch to Excel.” | Launches an app from the Windows app catalog or brings a running window forward. If several windows match, Nina gives you titles to choose from. |
 | “Search Chrome for the train timetable.” → “Scroll down.” → “Go back.” | Opens a Google search in your regular Chrome profile. Scroll, back, forward, refresh and tab commands work with Chrome in front. |
-| “Go to example dot com.” → “New tab.” | Opens a website or starts a fresh tab. Say “next tab” or “previous tab” to switch. |
+| “Go to example dot com.” → “Open a new tab.” | Opens a website or starts a fresh tab. Say “next tab” or “previous tab” to switch. |
 | “List links.” → “Follow link Documentation.” / “Click Download.” | Uses the active page’s accessibility labels to follow a visible link or activate a named download button. Browser downloads use your current Chrome session. |
 | “Set volume to forty percent.” → “Mute.” | Adjusts the default Windows audio output. “Volume” reads back its level and mute state. |
 | “Play Moonlight Sonata.” → “Pause music.” | Searches audio filenames in Music, then the YouTube Music catalog. Chrome opens the matching track or its results page. Streaming may require a click or sign-in. |

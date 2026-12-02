@@ -154,7 +154,7 @@ def test_synthesized_dialogue_without_a_microphone(
     dialog = Jarvis(
         load_settings(
             {
-                "NINA_WINDOWS_ACTIONS": "pc_health,find_files,open_app,volume",
+                "NINA_WINDOWS_ACTIONS": "pc_health,find_files,open_app,volume,chrome_control",
                 "NINA_WINDOWS_SEARCH_ROOTS": str(docs),
             },
             require_credentials=False,
@@ -168,6 +168,9 @@ def test_synthesized_dialogue_without_a_microphone(
     monkeypatch.setattr(
         windows.desktop_media, "volume", lambda q: windows.DesktopResult(f"Volume {q}")
     )
+    monkeypatch.setattr(
+        windows.desktop_apps, "chrome_control", lambda q: windows.DesktopResult(f"Chrome {q}")
+    )
     wave = str(tmp_path / "wake.wav")
     with open_speech(dialog) as audio:
         audio.speaker.SelectVoice(voices[0])
@@ -179,6 +182,7 @@ def test_synthesized_dialogue_without_a_microphone(
             ("budget dot PDF", "budget.pdf"),
             ("Nina, open Word", "Requested Word"),
             ("volume down", "Volume down"),
+            ("open a new tab", "Chrome new tab"),
             ("stand by", "Standing by"),
             ("status report", None),
             ("Jarvis, stop listening.", "Signing off"),

@@ -11,6 +11,10 @@ FIXED = {
     "list links": ("chrome_links", ""),
     "list page links": ("chrome_links", ""),
     "click download": ("chrome_link", "Download"),
+    "open a new tab": ("chrome_control", "new tab"),
+    "open new tab": ("chrome_control", "new tab"),
+    "switch to the next tab": ("chrome_control", "next tab"),
+    "switch to the previous tab": ("chrome_control", "previous tab"),
     **{
         f"open {s} settings": ("device_settings", s)
         for s in ("devices", "printers", "sound", "bluetooth", "wi-fi", "wifi")
