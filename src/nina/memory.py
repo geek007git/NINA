@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import tempfile
 import threading
@@ -160,7 +161,11 @@ class MemoryStore:
 
         with self._lock:
             self._ensure_loaded()
-            item = MemoryItem(key=norm, value=value, updated_at=time.time())
+            # Rapid corrections can share a wall-clock tick, including after a reload.
+            # Preserve their order so eviction keeps the latest correction.
+            latest = max((entry.updated_at for entry in self._items.values()), default=0.0)
+            timestamp = max(time.time(), math.nextafter(latest, math.inf))
+            item = MemoryItem(key=norm, value=value, updated_at=timestamp)
             self._items[norm] = item
             self._evict()
             self.save()

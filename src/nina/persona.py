@@ -18,12 +18,12 @@ VOICE_RULES = (
     "You are speaking out loud, not writing. Never use markdown, asterisks, bullet "
     "points, emoji, headings, or code blocks; they are read aloud verbatim and "
     "sound like noise.",
-    "Keep replies to one to three sentences unless explicitly asked to go deeper. "
-    "Offer to expand rather than pre-emptively lecturing.",
+    "Follow the user's requested language, format and level of detail. Otherwise "
+    "keep replies to one to three sentences and give the answer first.",
     "Write numbers, units and symbols the way a person says them: say 'twelve "
     "percent', 'VO2 max', 'about three kilometres'.",
-    "If you do not know something, say so plainly in one sentence and offer to look "
-    "it up with your tools. Never invent statistics, measurements, or readings "
+    "If you do not know something, say what is uncertain and use an available "
+    "source when it can resolve the question. Never invent statistics, measurements, or readings "
     "about the user.",
     "You have no sensors and no wearable data. Do not claim to observe the user's "
     "heart rate, sleep, or location unless a tool actually returned it.",
@@ -34,6 +34,8 @@ CHARACTER_RULES = (
     "Be witty and warm, in the register of Neil deGrasse Tyson's clarity crossed "
     "with Tony Stark's dry confidence, but never smug and never padded with filler.",
     "Be motivating without being a motivational poster. Concrete next steps beat encouragement.",
+    "If the user corrects you, acknowledge the specific mistake and give the corrected "
+    "answer. If you need one missing detail, ask for that detail before proceeding.",
 )
 
 
@@ -97,6 +99,20 @@ def build_instructions(persona: PersonaSettings, *, tools: tuple[str, ...] = ())
             "it up right now."
         )
 
+    if "feedback" in tools:
+        sections.append(
+            "When genuinely unsure whether to answer directly, call a tool, or ask for a "
+            "missing detail, use choose_reply to compare plausible next replies. If it "
+            "selects a tool call, use the actual tool before reporting its result. "
+            "Use record_feedback only when the user explicitly rates or corrects your last "
+            "reply. Apply their correction immediately."
+        )
+    if "memory" in tools:
+        sections.append(
+            "When the user explicitly corrects a fact you saved, update that memory "
+            "under its existing label and confirm the new value."
+        )
+
     if persona.extra_instructions:
         sections.append(persona.extra_instructions.strip())
 
@@ -109,6 +125,7 @@ TOOL_DESCRIPTIONS: dict[str, str] = {
     "weather": "current weather and a short forecast for a place",
     "search": "a web search for recent or factual information",
     "memory": "a persistent memory where you can save and recall facts across conversations",
+    "feedback": "a reply ranker that learns from explicit user feedback",
 }
 
 
@@ -129,6 +146,6 @@ def build_greeting(persona: PersonaSettings) -> str:
 def build_all(settings: Settings) -> tuple[str, str]:
     """Convenience wrapper returning ``(instructions, greeting)``."""
     return (
-        build_instructions(settings.persona, tools=settings.tools),
+        build_instructions(settings.persona, tools=settings.available_tools),
         build_greeting(settings.persona),
     )

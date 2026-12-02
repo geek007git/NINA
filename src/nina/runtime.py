@@ -126,7 +126,7 @@ async def entrypoint(ctx: Any, settings: Settings | None = None) -> None:
     # The realtime provider needs the system prompt at construction time; the
     # pipeline provider ignores it and takes it from the agent instead.
     session_kwargs = providers.build_session_kwargs(
-        settings, build_instructions(settings.persona, tools=settings.tools)
+        settings, build_instructions(settings.persona, tools=settings.available_tools)
     )
     session = agents.AgentSession(**session_kwargs)
     _attach_metrics(session, ctx)

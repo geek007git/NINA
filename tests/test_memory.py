@@ -104,6 +104,23 @@ def test_all_items_is_newest_first(store: MemoryStore) -> None:
     assert [i.key for i in store.all_items()] == ["second", "first"]
 
 
+def test_corrections_within_one_clock_tick_survive_eviction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("nina.memory.time.time", lambda: 100.0)
+    path = tmp_path / "memory.json"
+    store = MemoryStore(path, max_items=2)
+    store.remember("meeting", "Monday")
+    store.remember("gym", "Friday")
+    store.remember("meeting", "Tuesday")
+    store = MemoryStore(path, max_items=2)
+    store.remember("album", "Blue")
+    assert [(i.key, i.value) for i in store.all_items()] == [
+        ("album", "Blue"),
+        ("meeting", "Tuesday"),
+    ]
+
+
 def test_clear(store: MemoryStore) -> None:
     store.remember("a", "1")
     store.clear()

@@ -24,7 +24,10 @@ PROVIDER_PIPELINE: Final = "pipeline"
 PROVIDERS: Final = (PROVIDER_GOOGLE_REALTIME, PROVIDER_PIPELINE)
 
 #: Tools that can be toggled via ``NINA_TOOLS``.
-ALL_TOOLS: Final = ("clock", "weather", "search", "memory")
+ALL_TOOLS: Final = ("clock", "weather", "search", "memory", "feedback")
+
+DEFAULT_REALTIME_MODEL: Final = "gemini-3.8-live"
+DEFAULT_LLM_MODEL: Final = "google/gemini-3.8-flash"
 
 NOISE_CANCELLATION_MODES: Final = ("bvc", "bvc_telephony", "none")
 SEARCH_PROVIDERS: Final = ("duckduckgo", "tavily", "none")
@@ -152,13 +155,13 @@ class ModelSettings:
 
     provider: str = PROVIDER_GOOGLE_REALTIME
     # Realtime (single speech-to-speech model) path.
-    realtime_model: str = "gemini-2.0-flash-exp"
+    realtime_model: str = DEFAULT_REALTIME_MODEL
     voice: str = "Puck"
     temperature: float = 0.8
     # STT -> LLM -> TTS path, expressed as LiveKit inference model ids.
     stt_model: str = "deepgram/nova-3"
     stt_language: str = "multi"
-    llm_model: str = "google/gemini-2.0-flash"
+    llm_model: str = DEFAULT_LLM_MODEL
     tts_model: str = "cartesia/sonic-2"
     tts_voice: str = ""
 
@@ -194,9 +197,19 @@ class Settings:
 
     log_level: str = "INFO"
     log_format: str = "text"
+    feedback_path: Path = field(default_factory=lambda: Path(".nina/feedback.sqlite3"))
 
     def tool_enabled(self, name: str) -> bool:
         return name in self.tools
+
+    @property
+    def available_tools(self) -> tuple[str, ...]:
+        return tuple(
+            name
+            for name in self.tools
+            if (name != "memory" or self.memory.enabled)
+            and (name != "search" or self.search_provider != "none")
+        )
 
     def with_overrides(self, **kwargs: Any) -> Settings:
         """Return a copy with top-level fields replaced."""
@@ -231,6 +244,7 @@ _TOP_LEVEL_FIELDS: Final = (
 def _flatten(settings: Settings) -> dict[str, Any]:
     """Flatten nested settings into ``group.field`` keys for logging."""
     flat: dict[str, Any] = {name: getattr(settings, name) for name in _TOP_LEVEL_FIELDS}
+    flat["feedback_path"] = str(settings.feedback_path)
     for group_name in ("persona", "model", "memory"):
         group = getattr(settings, group_name)
         for slot in group.__slots__:
@@ -294,12 +308,12 @@ def load_settings(env: Env | None = None, *, require_credentials: bool = True) -
 
     model = ModelSettings(
         provider=provider,
-        realtime_model=r.str_("NINA_REALTIME_MODEL", "gemini-2.0-flash-exp"),
+        realtime_model=r.str_("NINA_REALTIME_MODEL", DEFAULT_REALTIME_MODEL),
         voice=r.str_("NINA_VOICE", "Puck"),
         temperature=r.float_("NINA_TEMPERATURE", 0.8, lo=0.0, hi=2.0),
         stt_model=r.str_("NINA_STT_MODEL", "deepgram/nova-3"),
         stt_language=r.str_("NINA_STT_LANGUAGE", "multi"),
-        llm_model=r.str_("NINA_LLM_MODEL", "google/gemini-2.0-flash"),
+        llm_model=r.str_("NINA_LLM_MODEL", DEFAULT_LLM_MODEL),
         tts_model=r.str_("NINA_TTS_MODEL", "cartesia/sonic-2"),
         tts_voice=r.str_("NINA_TTS_VOICE"),
     )
@@ -320,6 +334,7 @@ def load_settings(env: Env | None = None, *, require_credentials: bool = True) -
         persona=persona,
         model=model,
         memory=memory,
+        feedback_path=Path(r.str_("NINA_FEEDBACK_PATH", ".nina/feedback.sqlite3")).expanduser(),
         tools=tools,
         search_provider=search_provider,
         noise_cancellation=r.choice("NINA_NOISE_CANCELLATION", "bvc", NOISE_CANCELLATION_MODES),

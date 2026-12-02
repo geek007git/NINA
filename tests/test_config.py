@@ -8,6 +8,7 @@ from nina.config import (
     ALL_TOOLS,
     PROVIDER_GOOGLE_REALTIME,
     PROVIDER_PIPELINE,
+    ModelSettings,
     load_settings,
 )
 from nina.errors import ConfigError
@@ -80,6 +81,14 @@ def test_pipeline_provider_does_not_require_google_key() -> None:
         }
     )
     assert settings.model.provider == PROVIDER_PIPELINE
+
+
+def test_model_defaults_and_explicit_overrides(base_env: dict[str, str]) -> None:
+    assert load_settings(base_env).model == ModelSettings()
+    model = load_settings(
+        {**base_env, "NINA_REALTIME_MODEL": "custom-live", "NINA_LLM_MODEL": "custom-llm"}
+    ).model
+    assert (model.realtime_model, model.llm_model) == ("custom-live", "custom-llm")
 
 
 def test_tavily_requires_a_key(base_env: dict[str, str]) -> None:

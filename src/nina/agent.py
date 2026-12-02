@@ -12,6 +12,7 @@ toolset instead of leaving it advertised and failing at call time.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -20,10 +21,12 @@ from typing import Any
 from . import compat
 from .config import Settings
 from .errors import NinaError, ToolError
+from .feedback import FeedbackStore, feedback_update, last_exchange
 from .http_client import AsyncHttpClient, HttpxClient
 from .logging_setup import get_logger
 from .memory import MemoryStore, NullMemoryStore
 from .persona import build_instructions
+from .ranking import ToolSpec, default_ranker
 from .tools import clock, weather, websearch
 
 logger = get_logger("agent")
@@ -232,6 +235,59 @@ def build_tools(deps: ToolDeps) -> list[Any]:
 
         tools.extend(function_tool(fn) for fn in (remember, recall, forget, list_memories))
 
+    if settings.tool_enabled("feedback"):
+        model_id, ranker = default_ranker()
+        specs = [ToolSpec.from_schema(compat.tool_schema(tool)) for tool in tools]
+        feedback = FeedbackStore(settings.feedback_path, settings.persona.user_name, model_id)
+
+        @guard("choose_reply")
+        async def choose_reply(
+            context: RunContext,  # type: ignore[valid-type]
+            question: str,
+            candidates: list[str],
+        ) -> str:
+            """Compare alternative next replies when the right action is unclear.
+
+            Args:
+                question: The user's request in their own words.
+                candidates: Two to six distinct plausible replies. For a proposed
+                    tool call use a JSON string with name and arguments. A selected
+                    call must still be made through the actual tool.
+            """
+            options = list(dict.fromkeys(reply.strip() for reply in candidates))
+            if not question.strip() or not 2 <= len(options) <= 6 or "" in options:
+                raise ToolError("I need a question and two to six different replies to compare.")
+            adjustment = await asyncio.to_thread(feedback.adjustment, len(ranker.output_weights))
+            try:
+                return ranker.choose(question, options, specs, adjustment)
+            except ValueError as exc:
+                raise ToolError(str(exc)) from exc
+
+        @guard("record_feedback")
+        async def record_feedback(
+            context: RunContext,  # type: ignore[valid-type]
+            helpful: bool,
+            correction: str = "",
+        ) -> str:
+            """Record the user's explicit rating of the previous spoken reply.
+
+            Args:
+                helpful: True if the user approved the reply, false if they disliked it.
+                correction: The better reply the user explicitly supplied, if any.
+                    Leave empty for a simple rating. Never invent a correction.
+            """
+            # A realtime model can speak an acknowledgement before this tool runs.
+            # Exclude the current speech so the rating goes to the preceding answer.
+            active_ids = {item.id for item in context.speech_handle.chat_items}
+            turn = last_exchange(context.session.history.items, active_reply_ids=active_ids)
+            if turn is None:
+                raise ToolError("I need a completed question and reply to attach that feedback to.")
+            update = feedback_update(ranker, turn, specs, helpful, correction)
+            await asyncio.to_thread(feedback.record, turn.turn_id, update)
+            return "I've saved your feedback on that reply."
+
+        tools.extend(function_tool(fn) for fn in (choose_reply, record_feedback))
+
     logger.info("tools registered", extra={"count": len(tools)})
     return tools
 
@@ -240,7 +296,7 @@ def build_agent(deps: ToolDeps) -> Any:
     """Construct the :class:`Agent` subclass instance for a session."""
     agents = compat.load_agents()
     settings = deps.settings
-    instructions = build_instructions(settings.persona, tools=settings.tools)
+    instructions = build_instructions(settings.persona, tools=settings.available_tools)
 
     class NinaAgent(agents.Agent):  # type: ignore[misc, name-defined]
         """NINA, as the agent framework sees her."""

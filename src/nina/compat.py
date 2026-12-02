@@ -75,6 +75,13 @@ def load_run_context() -> Any:
     return _first_attr(agents, "RunContext", "llm.RunContext") or object
 
 
+def tool_schema(tool: Any) -> dict[str, Any]:
+    """Use the registered schema so the ranker sees the same arguments as the LLM."""
+    from livekit.agents.llm.utils import build_legacy_openai_schema
+
+    return dict(build_legacy_openai_schema(tool)["function"])
+
+
 def load_realtime_model_cls() -> Any:
     """Return the Google realtime model class.
 
@@ -85,8 +92,7 @@ def load_realtime_model_cls() -> Any:
         from livekit.plugins import google  # noqa: PLC0415
     except ImportError as exc:
         raise LiveKitUnavailableError(
-            f"could not import the Google plugin ({exc}); "
-            "install it with: pip install 'livekit-agents[google]~=1.0'"
+            f"could not import the Google plugin ({exc}); install it with: pip install -e ."
         ) from exc
 
     cls = _first_attr(google, "realtime.RealtimeModel", "beta.realtime.RealtimeModel")

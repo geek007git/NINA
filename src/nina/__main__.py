@@ -131,7 +131,7 @@ def cmd_prompt() -> int:
     _load_dotenv()
     settings = load_settings(require_credentials=False)
     print("=== SYSTEM INSTRUCTIONS ===\n")
-    print(build_instructions(settings.persona, tools=settings.tools))
+    print(build_instructions(settings.persona, tools=settings.available_tools))
     print("\n=== GREETING INSTRUCTION ===\n")
     print(build_greeting(settings.persona))
     return 0

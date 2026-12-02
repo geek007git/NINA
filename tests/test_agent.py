@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -132,8 +134,9 @@ class _FakeRunContext:
 
 def _fake_livekit(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make compat return a pass-through function_tool and a dummy RunContext."""
-    monkeypatch.setattr("nina.compat.load_function_tool", lambda: (lambda fn: fn))
+    monkeypatch.setattr("nina.compat.load_function_tool", lambda: lambda fn: fn)
     monkeypatch.setattr("nina.compat.load_run_context", lambda: _FakeRunContext)
+    monkeypatch.setattr("nina.compat.tool_schema", lambda fn: {"name": fn.__name__})
 
 
 def _deps(settings: Settings) -> ToolDeps:
@@ -155,6 +158,8 @@ def test_all_tools_are_registered_by_default(monkeypatch: pytest.MonkeyPatch) ->
         "recall",
         "forget",
         "list_memories",
+        "choose_reply",
+        "record_feedback",
     }
 
 
@@ -226,3 +231,55 @@ def test_remember_rejects_empty_input_without_crashing(
     deps = _deps(Settings().with_overrides(tools=("memory",)))
     tools = {t.__name__: t for t in build_tools(deps)}
     assert "cannot be empty" in run(tools["remember"](None, "  ", "value"))
+
+
+def test_explicit_feedback_changes_a_later_choice(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from nina.agent import build_tools
+    from nina.ranking import ReplyRanker, features
+
+    _fake_livekit(monkeypatch)
+    # Isolate the feedback update from the qualities of any shipped checkpoint.
+    question = "Where is the meeting?"
+    direct, clarify = "The meeting is at nine.", "Which meeting do you mean?"
+    left, right = (features(question, r, []) for r in (direct, clarify))
+    neuron = [b - a for a, b in zip(left, right, strict=True)]
+    ranker = ReplyRanker([neuron], [0.0], [-0.02])
+    monkeypatch.setattr("nina.agent.default_ranker", lambda: ("test-model", ranker))
+    settings = Settings().with_overrides(tools=("feedback",), feedback_path=tmp_path / "votes.db")
+
+    def session_tools() -> dict[str, Any]:
+        return {t.__name__: t for t in build_tools(_deps(settings))}
+
+    tools = session_tools()
+    candidates = [direct, clarify]
+    assert run(tools["choose_reply"](None, question, candidates)) == direct
+    assert not settings.feedback_path.exists()
+    history = [
+        SimpleNamespace(role="user", text_content=question),
+        SimpleNamespace(role="assistant", id="answer-1", text_content=direct),
+        SimpleNamespace(role="user", text_content="Ask me which meeting instead."),
+    ]
+    acknowledgement = SimpleNamespace(role="assistant", id="ack", text_content="Got it.")
+    history.append(acknowledgement)
+    context = SimpleNamespace(
+        session=SimpleNamespace(history=SimpleNamespace(items=history)),
+        speech_handle=SimpleNamespace(chat_items=[acknowledgement]),
+    )
+    assert "saved" in run(tools["record_feedback"](context, False, clarify))
+    assert run(session_tools()["choose_reply"](None, question, candidates[::-1])) == clarify
+    empty_context = SimpleNamespace(
+        session=SimpleNamespace(history=SimpleNamespace(items=[])),
+        speech_handle=SimpleNamespace(chat_items=[]),
+    )
+    assert "completed question" in run(tools["record_feedback"](empty_context, True))
+
+
+def test_choose_reply_declines_empty_or_duplicate_options(monkeypatch: pytest.MonkeyPatch) -> None:
+    from nina.agent import build_tools
+
+    _fake_livekit(monkeypatch)
+    deps = _deps(Settings().with_overrides(tools=("feedback",)))
+    tools = {t.__name__: t for t in build_tools(deps)}
+    assert "different replies" in run(tools["choose_reply"](None, "When?", [" Now ", "Now"]))

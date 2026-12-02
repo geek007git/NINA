@@ -6,7 +6,7 @@ markdown, no invented sensor data, and no advertising tools it does not have.
 
 from __future__ import annotations
 
-from nina.config import PersonaSettings, Settings
+from nina.config import PersonaSettings, Settings, load_settings
 from nina.persona import build_all, build_greeting, build_instructions
 
 
@@ -92,3 +92,21 @@ def test_build_all_returns_both_prompts() -> None:
     instructions, greeting = build_all(Settings())
     assert "NINA" in instructions
     assert "Greet" in greeting
+
+
+def test_prompt_only_offers_feedback_and_recall_when_available() -> None:
+    settings = load_settings(
+        {
+            "NINA_TOOLS": "memory,search",
+            "NINA_MEMORY_ENABLED": "false",
+            "NINA_SEARCH_PROVIDER": "none",
+        },
+        require_credentials=False,
+    )
+    prompt, _ = build_all(settings)
+    assert "no tools available" in prompt
+    assert "record_feedback" not in prompt
+    assert "corrects a fact you saved" not in prompt
+    prompt, _ = build_all(Settings())
+    assert "record_feedback" in prompt
+    assert "corrects a fact you saved" in prompt

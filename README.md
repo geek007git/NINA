@@ -77,6 +77,7 @@ are actually turned on, so she never offers a capability she does not have.
 | `weather` | Current conditions and today's range for any place, via [Open-Meteo](https://open-meteo.com/). | nothing |
 | `search` | Web lookup for facts and recent events. | nothing (DuckDuckGo) or a Tavily key |
 | `memory` | `remember`, `recall`, `forget`, `list` — persists to a JSON file across sessions. | nothing |
+| `feedback` | Compares possible replies and learns from explicit ratings or corrections of the last spoken answer. | nothing |
 
 The DuckDuckGo backend is keyless but only answers entity and definition queries.
 For real coverage, set `NINA_SEARCH_PROVIDER=tavily` and a `TAVILY_API_KEY`.
@@ -94,15 +95,17 @@ Everything is environment variables, read from the process environment or a loca
 | `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | — | **Required** |
 | `GOOGLE_API_KEY` | — | **Required** for the default provider |
 | `NINA_PROVIDER` | `google_realtime` | or `pipeline` |
-| `NINA_REALTIME_MODEL` | `gemini-2.0-flash-exp` | Gemini Live model |
+| `NINA_REALTIME_MODEL` | `gemini-3.8-live` | Gemini Live model |
+| `NINA_LLM_MODEL` | `google/gemini-3.8-flash` | Reasoning model for the pipeline provider |
 | `NINA_VOICE` | `Puck` | Gemini Live voice |
 | `NINA_TEMPERATURE` | `0.8` | 0.0 – 2.0 |
-| `NINA_TOOLS` | all four | Comma-separated, or `none` |
+| `NINA_TOOLS` | all five | Comma-separated, or `none` |
 | `NINA_SEARCH_PROVIDER` | `duckduckgo` | `duckduckgo`, `tavily`, `none` |
 | `NINA_USER_NAME` | `Shan` | Who she is talking to |
 | `NINA_INTERESTS` | (see `.env.example`) | Comma-separated |
 | `NINA_EXTRA_INSTRUCTIONS` | — | Appended to the system prompt |
 | `NINA_MEMORY_PATH` | `.nina/memory.json` | Where memories are stored |
+| `NINA_FEEDBACK_PATH` | `.nina/feedback.sqlite3` | Local preference updates, grouped by `NINA_USER_NAME` |
 | `NINA_NOISE_CANCELLATION` | `bvc` | `bvc`, `bvc_telephony`, `none` |
 | `NINA_LOG_LEVEL` / `NINA_LOG_FORMAT` | `info` / `text` | Use `json` in containers |
 
@@ -113,7 +116,7 @@ per restart:
 Invalid NINA configuration:
   - LIVEKIT_URL='http://x' must start with ws:// or wss://
   - NINA_TEMPERATURE=9.0 is outside the allowed range [0.0, 2.0]
-  - NINA_TOOLS contains unknown entries: teleprt (allowed: clock, weather, search, memory)
+  - NINA_TOOLS contains unknown entries: teleprt (allowed: clock, weather, search, memory, feedback)
 ```
 
 ### Choosing a provider
@@ -125,6 +128,57 @@ most natural interruptions and turn-taking, fewest moving parts.
 gateway. Higher latency, but each stage is swappable and you get a readable
 transcript at every step. Set `NINA_PROVIDER=pipeline` plus `NINA_STT_MODEL`,
 `NINA_LLM_MODEL` and `NINA_TTS_MODEL`.
+
+### Giving feedback
+
+After NINA answers, say “That was helpful” or “That was wrong. You should have
+asked which city I meant.” NINA can attach that feedback to the completed
+question and answer. A correction takes effect in the conversation and teaches
+the local ranker which kind of reply you preferred. To save a particular fact,
+ask NINA to remember it.
+
+When the next action is unclear, either voice provider can ask `choose_reply`
+to compare proposed replies against the available tool schemas. Its feedforward
+network considers whether the required arguments are present and whether the
+question supplies their values. The voice model then speaks the selected reply
+or invokes the relevant tool. The ranker runs locally.
+
+NINA stores up to 200 ratings per configured user. Each row contains a reply ID
+and a numerical update to the network's output weights. Re-rating a reply
+replaces its earlier rating. Audio and transcripts stay out of the feedback
+database. Remove `feedback` from `NINA_TOOLS` to disable both feedback tools.
+
+### Measuring model quality
+
+The bundled ranker was trained on NVIDIA's When2Call response preferences.
+Two preference pairs shared a question with the official test split and were
+excluded. Grouping the rest by question left 8,063 pairs for training and 935
+for validation. Both models used the same features, training pairs and
+tool-availability checks. Validation preference loss selected the weights.
+[When2Call dataset and CC BY 4.0 license](https://huggingface.co/datasets/nvidia/When2Call)
+
+| Model on the public MCQ test split | Correct first choices | Top-1 accuracy | Macro-F1 |
+| --- | ---: | ---: | ---: |
+| Trained linear baseline | 1,921 / 3,652 | 52.60% | 37.26% |
+| NINA feedforward ranker | 1,955 / 3,652 | 53.53% | 39.47% |
+
+These are local, text-based candidate-selection scores. NVIDIA reports 52.4
+macro-F1 for its MNM 8B dataset-RPO model in its published MCQ comparison.
+VoiceBench evaluates the full assistant from speech input and publishes a
+separate leaderboard. [NVIDIA's results](https://github.com/NVIDIA/When2Call#results) · [VoiceBench leaderboard](https://matthewcym.github.io/VoiceBench/)
+
+Save the pinned dataset files as `train.jsonl` and `test.jsonl` under
+`.nina/when2call/`. [Training preferences](https://huggingface.co/datasets/nvidia/When2Call/resolve/0582f7749df63a96fdc3070932e83e72396ace53/train/when2call_train_pref.jsonl) · [MCQ test set](https://huggingface.co/datasets/nvidia/When2Call/resolve/0582f7749df63a96fdc3070932e83e72396ace53/test/when2call_test_mcq.jsonl)
+
+```bash
+pip install -e ".[benchmark]"
+python benchmarks/when2call.py --test .nina/when2call/test.jsonl
+python benchmarks/when2call.py --train .nina/when2call/train.jsonl --test .nina/when2call/test.jsonl
+```
+
+The first command after installation evaluates the shipped weights. The second
+retrains the FNN and linear baseline with a fixed seed. Pass `--output PATH`
+when training to save a checkpoint.
 
 ---
 
@@ -174,7 +228,7 @@ failures become something the model can read out instead:
 ```bash
 pip install -e ".[dev]"
 
-pytest                  # 132 tests, no network, no API keys
+pytest                  # no network or API keys
 ruff check .            # lint
 ruff format .           # format
 mypy                    # strict type checking
