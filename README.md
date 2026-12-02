@@ -6,7 +6,7 @@ Ask “How much space is left on my PC?” and NINA can read the system drive an
 
 ![A speaker and an assistant face each other across teal and amber sound waves.](docs/assets/nina-conversation.jpg)
 
-[Quick start](#quick-start) · [Try the tools](#what-she-can-do) · [Windows controls](#windows-controls) · [Give feedback](#giving-feedback) · [Follow a voice turn](#architecture) · [See benchmark results](#measuring-model-quality)
+[Quick start](#quick-start) · [Talk to Jarvis](#hands-free-jarvis-mode) · [Try the tools](#what-she-can-do) · [Windows controls](#windows-controls) · [Give feedback](#giving-feedback) · [Follow a voice turn](#architecture) · [See benchmark results](#measuring-model-quality)
 
 ## Quick start
 
@@ -64,6 +64,27 @@ nina console
 | “That was helpful.” | `feedback` attaches the rating to the last completed answer and adjusts how the local reply ranker scores future choices. |
 | “What’s using more right now, CPU or memory?” | In the Windows console, `pc_health` takes a fresh reading and can also report system drive space, battery level, and uptime. |
 | “Find my meeting notes in Documents.” | `find_files` returns up to six matching paths, with exact names first. It reports when a large or inaccessible folder made the search partial. |
+
+### Hands-free Jarvis mode
+
+**“Jarvis, status report.”** NINA reads CPU usage, memory usage and free system drive space. Ask **“And the battery?”** for a fresh battery reading. You have twelve seconds after each spoken reply to follow up without saying the name again.
+
+From your activated Windows environment, run these commands in the checkout. This foreground mode uses an installed English Windows desktop speech recognizer, your default microphone and a Windows voice. Speech recognition, playback and PC commands run on your machine without API keys. [Windows speech recognition engine](https://learn.microsoft.com/en-us/dotnet/api/system.speech.recognition.speechrecognitionengine)
+
+```powershell
+python -m pip install -e ".[jarvis]"
+python agent.py jarvis
+```
+
+| Say this | What happens |
+| --- | --- |
+| “Jarvis?” | NINA acknowledges you by your configured name and waits for the request. |
+| “Jarvis, find a file.” → “Budget dot PDF.” | She searches your configured folders and gives the closest match. Ask “The second one” or “In Downloads instead” to narrow it down. |
+| “Jarvis, open Calculator.” | The same local Windows approvals apply to voice, typed commands and the JSON CLI. |
+| “Jarvis, stand by.” | She clears the current exchange and waits to hear her name again. |
+| “Jarvis, stop listening.” | She signs off and releases the microphone. Ctrl+C also exits. |
+
+Try the same exchange at the keyboard with `python agent.py jarvis --text`. For open-ended conversations, weather, memory and reply feedback, use `nina console` with your configured model. That voice assistant also answers to “Jarvis.” [Provider setup](#choosing-a-provider)
 
 ### Windows controls
 
@@ -251,6 +272,7 @@ NINA reads settings from the environment and a local `.env`. Set `NINA_USER_NAME
 | --- | --- |
 | `nina doctor` / `nina prompt` | Check configuration and dependencies, or inspect the system prompt and greeting. |
 | `nina console` / `nina dev` | Talk in the terminal, or run a worker with hot reload for a room. |
+| `nina jarvis` / `nina jarvis --text` | Use a wake phrase and short follow-ups for local Windows commands, by microphone or keyboard. |
 | `nina start` / `nina download-files` | Start a production worker, or pre-download model files for a configured installation. |
 | `nina windows list` / `nina windows ACTION` | Inspect local approvals or run a named desktop action and return JSON. |
 | `nina memory list` | Inspect the saved labels and values. |

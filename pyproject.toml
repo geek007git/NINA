@@ -30,6 +30,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+jarvis = ["pythonnet>=3,<4; sys_platform == 'win32'"]
 compatible = ["livekit-plugins-openai>=1.8.5,<2"]
 benchmark = ["numpy>=1.24"]
 dev = [

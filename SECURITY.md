@@ -37,8 +37,10 @@ If they have not already been rotated:
 
 ## Local Windows access
 
-Desktop actions run under the signed-in Windows account in `nina console` and
-`nina windows`. Connected rooms receive the usual conversation tools. The
+Desktop actions run under the signed-in Windows account in `nina console`,
+`nina jarvis`, and `nina windows`. Jarvis mode processes audio locally while the
+command is running and releases the microphone during playback. Standby clears
+the previous file-search context. Connected rooms receive the usual conversation tools. The
 worker checks the launch mode and LiveKit's local job flag before registering
 desktop tools. Room names and spoken requests cannot grant access.
 

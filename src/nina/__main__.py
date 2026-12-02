@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from contextlib import ExitStack
 from typing import Any
 
 from . import __version__, windows
@@ -29,13 +30,15 @@ from .logging_setup import configure_logging
 from .memory import MemoryStore
 from .persona import build_greeting, build_instructions
 
-OWN_COMMANDS = ("doctor", "prompt", "memory", "windows", "version")
+OWN_COMMANDS = ("doctor", "prompt", "memory", "windows", "jarvis", "version")
 
 USAGE = f"""NINA {__version__} - a realtime voice assistant on LiveKit Agents.
 
 Usage:
   nina dev                 Run a worker in development mode (hot reload)
   nina console             Talk to NINA in the terminal, no LiveKit room needed
+  nina jarvis              Say "Jarvis" for hands-free, on-device Windows commands
+  nina jarvis --text       Type the same wake phrase and follow-ups
   nina start               Run a worker in production mode
   nina download-files      Pre-download model files (do this in your Dockerfile)
 
@@ -236,6 +239,40 @@ def cmd_windows(argv: list[str]) -> int:
     return 0
 
 
+def cmd_jarvis(argv: list[str]) -> int:
+    from .jarvis import Jarvis
+    from .windows_speech import open_speech
+
+    parser = argparse.ArgumentParser(
+        prog="nina jarvis", description="Local Windows voice commands."
+    )
+    parser.add_argument(
+        "--text", action="store_true", help="use keyboard input and printed replies"
+    )
+    args = parser.parse_args(argv)
+    _load_dotenv()
+    dialog = Jarvis(load_settings(require_credentials=False))
+    with ExitStack() as stack:
+        audio = None if args.text else stack.enter_context(open_speech(dialog))
+        if audio:
+            audio.use_microphone()
+        print('Standing by. Try "Jarvis, status report." Press Ctrl+C to exit.', flush=True)
+        while not dialog.finished:
+            try:
+                transcript = audio.listen() if audio else (input(), 1.0)
+            except EOFError:
+                break
+            if not transcript or not (reply := dialog.hear(*transcript)):
+                continue
+            print(reply, flush=True)
+            if audio:
+                audio.speak(reply)
+                if not dialog.finished:
+                    audio.use_microphone()
+            dialog.reply_finished()
+    return 0
+
+
 def _delegate_to_livekit() -> int:
     """Hand control to LiveKit's CLI for dev/start/console/download-files."""
     from .runtime import run  # noqa: PLC0415 - imported only when actually running
@@ -269,6 +306,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_memory(argv[1:])
         if command == "windows":
             return cmd_windows(argv[1:])
+        if command == "jarvis":
+            return cmd_jarvis(argv[1:])
         return _delegate_to_livekit()
     except ConfigError as exc:
         _print_err(str(exc))
