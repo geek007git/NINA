@@ -8,6 +8,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from typing import Any
 
+from .desktop_language import PREFIXES
 from .errors import NinaError
 from .jarvis import POLITE_PREFIXES, Jarvis
 
@@ -127,6 +128,22 @@ def open_speech(dialog: Jarvis) -> Iterator[WindowsSpeech]:
             commands.Append(negation, 0, 1)
             commands.Append(Choices(Array[String](dialog.phrases())))
             engine.LoadGrammar(Grammar(commands))
+
+            prefixes = [
+                p
+                for action, group in PREFIXES.items()
+                if action in dialog.settings.windows.actions
+                for p in group
+            ]
+            if prefixes:
+                request = GrammarBuilder()
+                request.Culture = info.Culture
+                request.Append(name_only, 0, 1)
+                request.Append(polite, 0, 1)
+                request.Append(negation, 0, 1)
+                request.Append(Choices(Array[String](prefixes)))
+                request.AppendDictation()
+                engine.LoadGrammar(Grammar(request))
 
             filename_grammar = None
             if "find_files" in dialog.settings.windows.actions:

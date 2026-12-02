@@ -25,6 +25,7 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     for key in list(_ENV_KEYS):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("NINA_MEMORY_PATH", str(tmp_path / "memory.json"))
+    monkeypatch.setenv("NINA_NAME_PATH", str(tmp_path / "assistant-name.txt"))
 
 
 _ENV_KEYS = (
@@ -37,6 +38,7 @@ _ENV_KEYS = (
     "NINA_TOOLS",
     "NINA_SEARCH_PROVIDER",
     "NINA_MEMORY_PATH",
+    "NINA_ASSISTANT_NAME",
 )
 
 
@@ -62,6 +64,21 @@ def test_no_arguments_shows_help(capsys: Any) -> None:
 def test_version(capsys: Any) -> None:
     assert main(["version"]) == 0
     assert __version__ in capsys.readouterr().out
+
+
+def test_chosen_name_persists_and_wakes_text_listener(monkeypatch, capsys):
+    assert main(["name", "Nova"]) == 0
+    assert main(["name"]) == 0
+    assert capsys.readouterr().out.endswith("Nova\n")
+    assert main(["name", "---"]) == 1
+    turns = iter(["Nina", "Hey Nova", "Nova, stop listening"])
+    monkeypatch.setattr("builtins.input", lambda: next(turns))
+    assert main(["listen", "--text"]) == 0
+    output = capsys.readouterr().out
+    assert output.count("Yes, Shan?") == 1 and "Signing off." in output
+    monkeypatch.setenv("NINA_ASSISTANT_NAME", "Atlas")
+    assert main(["name"]) == 0
+    assert capsys.readouterr().out.strip() == "Atlas"
 
 
 def test_doctor_fails_on_an_empty_environment(capsys: Any) -> None:

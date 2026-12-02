@@ -2,11 +2,11 @@
 
 [![CI status for the main branch](https://github.com/geek007git/NINA/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/geek007git/NINA/actions/workflows/ci.yml?query=branch%3Amain)
 
-Ask “How much space is left on my PC?” and NINA can read the system drive and answer aloud. Say “Find my budget dot PDF in Downloads,” and she can look for the file by name. NINA is a Python voice assistant built on LiveKit Agents. She can also look up the forecast, remember a preference, and learn from a correction.
+Say **“Nina, open VS Code”** to launch an installed app, **“scroll down”** to move through a page in Chrome, or **“play Moonlight Sonata”** to find music. Nina can stay on standby on your Windows PC for the day. Her local voice controls work without API keys. The LiveKit voice assistant adds open-ended conversation, weather, memory and feedback.
 
 ![A speaker and an assistant face each other across teal and amber sound waves.](docs/assets/nina-conversation.jpg)
 
-[Quick start](#quick-start) · [Talk to Jarvis](#hands-free-jarvis-mode) · [Try the tools](#what-she-can-do) · [Windows controls](#windows-controls) · [Give feedback](#giving-feedback) · [Follow a voice turn](#architecture) · [See benchmark results](#measuring-model-quality)
+[Quick start](#quick-start) · [Talk to Nina on Windows](#talk-to-nina-on-windows) · [Try the tools](#what-she-can-do) · [Windows controls](#windows-controls) · [Give feedback](#giving-feedback) · [Follow a voice turn](#architecture) · [See benchmark results](#measuring-model-quality)
 
 ## Quick start
 
@@ -65,39 +65,67 @@ nina console
 | “What’s using more right now, CPU or memory?” | In the Windows console, `pc_health` takes a fresh reading and can also report system drive space, battery level, and uptime. |
 | “Find my meeting notes in Documents.” | `find_files` returns up to six matching paths, with exact names first. It reports when a large or inaccessible folder made the search partial. |
 
-### Hands-free Jarvis mode
+<a id="hands-free-jarvis-mode"></a>
 
-**“Jarvis, status report.”** NINA reads CPU usage, memory usage and free system drive space. Ask **“And the battery?”** for a fresh battery reading. You have twelve seconds after each spoken reply to follow up without saying the name again.
+### Talk to Nina on Windows
 
-From your activated Windows environment, run these commands in the checkout. This foreground mode uses an installed English Windows desktop speech recognizer, your default microphone and a Windows voice. Speech recognition, playback and PC commands run on your machine without API keys. [Windows speech recognition engine](https://learn.microsoft.com/en-us/dotnet/api/system.speech.recognition.speechrecognitionengine)
+In an activated Windows environment, install the speech extra once, choose a name and start listening. The name is saved for your Windows account and also applies to new hosted console sessions.
 
 ```powershell
 python -m pip install -e ".[jarvis]"
-python agent.py jarvis
+python agent.py name Nina
+python agent.py listen
 ```
+
+Keep that process running while you use other apps. Say **“Nina”** to wake it. You have twelve seconds after each reply for a follow-up, then it returns to standby. **“Stand by”** ends an exchange and **“Nina, stop listening”** releases the microphone. Windows handles recognition and speech playback locally using your installed English desktop speech language. [Windows speech recognition engine](https://learn.microsoft.com/en-us/dotnet/api/system.speech.recognition.speechrecognitionengine)
 
 | Say this | What happens |
 | --- | --- |
-| “Jarvis?” | NINA acknowledges you by your configured name and waits for the request. |
-| “Jarvis, find a file.” → “Budget dot PDF.” | She searches your configured folders and gives the closest match. Ask “The second one” or “In Downloads instead” to narrow it down. |
-| “Jarvis, open Calculator.” | The same local Windows approvals apply to voice, typed commands and the JSON CLI. |
-| “Jarvis, stand by.” | She clears the current exchange and waits to hear her name again. |
-| “Jarvis, stop listening.” | She signs off and releases the microphone. Ctrl+C also exits. |
+| “Nina, open Word.” → “Switch to Excel.” | Launches an app from the Windows app catalog or brings a running window forward. If several windows match, Nina gives you titles to choose from. |
+| “Search Chrome for the train timetable.” → “Scroll down.” → “Go back.” | Opens a Google search in your regular Chrome profile. Scroll, back, forward, refresh and tab commands work with Chrome in front. |
+| “Go to example dot com.” → “New tab.” | Opens a website or starts a fresh tab. Say “next tab” or “previous tab” to switch. |
+| “List links.” → “Follow link Documentation.” / “Click Download.” | Uses the active page’s accessibility labels to follow a visible link or activate a named download button. Browser downloads use your current Chrome session. |
+| “Set volume to forty percent.” → “Mute.” | Adjusts the default Windows audio output. “Volume” reads back its level and mute state. |
+| “Play Moonlight Sonata.” → “Pause music.” | Searches audio filenames in Music, then the YouTube Music catalog. Chrome opens the matching track or its results page. Streaming may require a click or sign-in. |
+| “Show Wi-Fi networks.” → “Connect to Wi-Fi Home.” | Reuses a saved profile or asks Windows to join a nearby network. Windows collects any password. |
+| “List Bluetooth devices.” → “Connect Bluetooth Studio Headphones.” | Discovers devices, requests pairing or asks Windows to reconnect a paired device. A PIN, a device-specific connection step or the Windows chooser can require your input. |
+| “Open Device Manager.” / “Add a printer.” | Opens the device console or the Windows printer setup page for hardware such as a network printer. |
+| “Status report.” → “And the battery?” | Reads current CPU, memory and free drive space, then takes a fresh battery reading. |
+| “Find a file.” → “Budget dot PDF.” | Searches your configured folders. “The second one” or “In Downloads instead” refines the result. |
 
-Try the same exchange at the keyboard with `python agent.py jarvis --text`. For open-ended conversations, weather, memory and reply feedback, use `nina console` with your configured model. That voice assistant also answers to “Jarvis.” [Provider setup](#choosing-a-provider)
+<details>
+<summary><strong>Download a direct link and keep talking</strong></summary>
+
+Use `python agent.py listen --text` for long or case-sensitive links. This session accepts the same commands as the microphone.
+
+```text
+Nina, download https://www.python.org/robots.txt
+Download status
+```
+
+Nina saves one direct transfer at a time in your Downloads folder. A second file of the same name gets a numbered suffix. Say “cancel download” to discard an unfinished transfer. Signing off also cancels unfinished work. Opening the finished file is a separate step. For a signed-in website, bring the Chrome tab forward and say “click Download.” Chrome manages that transfer and its prompts.
+
+</details>
+
+Run `nina name` to check the current name or `nina name Nova` to choose another for your next session. The original `nina jarvis` command and “Jarvis” wake phrase also work. For open-ended conversation, use `nina console` with a voice provider. [Provider setup](#choosing-a-provider)
 
 ### Windows controls
 
-On a Windows PC, try the same actions from PowerShell before connecting a voice provider. These commands print JSON and work without API keys. Install the package for the `psutil` dependency used by the health check.
+Use the same actions from PowerShell or a local application. Each command prints JSON and works without a voice provider.
 
 ```powershell
 python agent.py windows pc_health
 python agent.py windows power_plan
+python agent.py windows list_apps "Studio"
+python agent.py windows chrome_control "scroll down"
+python agent.py windows volume get
+python agent.py windows wifi_networks
+python agent.py windows bluetooth_devices
 python agent.py windows find_files "budget dot P D F" --folder Downloads
 python agent.py windows list
 ```
 
-In `nina console` the same actions run when you ask for them. Out of the box, you can also say “Open Calculator” or “Open Notepad.” Desktop actions are available in a local Windows console or to a program running the CLI on that PC. When your local console uses a hosted model, its provider can receive the matching file names or readings used to answer.
+The local Windows `nina console` registers these actions with your configured model. A connected room has conversational tools only. A hosted console provider can receive the device names, music queries or tool results used in your conversation.
 
 <details>
 <summary><strong>Choose apps, search folders, and automatic approvals</strong></summary>
@@ -111,7 +139,7 @@ NINA_WINDOWS_SEARCH_ROOTS=C:\Projects;D:\Audio
 
 File search defaults to **Desktop**, **Documents**, and **Downloads** under your home folder. Use the folder setting for redirected folders or project drives. You can ask for part of a name, a literal extension such as `.pdf`, or a spoken spelling such as “twenty five dot P D F.” Search reads names, skips hidden entries and directory links, and returns paths relative to the configured roots.
 
-`nina windows list` includes the available app launchers, diagnostics, approvals, and search roots. `NINA_WINDOWS_ACTIONS=none` switches off desktop actions. The optional `hostname` and `power_plan` diagnostics have fixed arguments. Keyboard input in a Command Prompt you open belongs to you.
+`nina windows list` includes the available actions, approvals and folders. `NINA_WINDOWS_ACTIONS=none` switches off desktop actions. The `open_app` approval covers the installed app catalog, including registered terminals. To allow only selected launchers, list their individual actions, such as `open_notepad`. Programs receive the launch request without dictated command-line arguments.
 
 </details>
 
@@ -153,19 +181,23 @@ When the voice model is unsure how to proceed, it can give `choose_reply` two to
 
 ## Architecture
 
-A LiveKit session sends each voice turn through the configured provider. Both providers share NINA’s enabled tools, so changing how speech is processed preserves access to weather, memory, and feedback.
+A local listening session recognizes your wake name on the PC and sends the command to Windows. A LiveKit session sends speech through the configured provider and uses the same desktop actions when you run the local console.
 
 ```mermaid
 flowchart TD
     accTitle: How NINA handles a voice turn
-    accDescr: The LiveKit session uses Gemini Live or a speech pipeline. Both can consult tools and return a spoken reply.
+    accDescr: Local speech and the LiveKit console can both request Windows actions. Online conversations use Gemini Live or a speech pipeline.
     input["You speak"] --> session["LiveKit session"]
+    input --> wake["Windows speech and wake name"]
+    wake --> desktop["Approved Windows actions"]
+    desktop --> voice["Windows voice"]
+    voice --> output["You hear the reply"]
     session --> live["Gemini Live"]
     session --> pipeline["Speech to text → LLM → text to speech"]
     live <--> tools["Enabled tools and local ranker"]
     pipeline <--> tools
-    tools <--> desktop["Approved Windows actions in local console"]
-    live --> output["You hear the reply"]
+    tools <-->|Local console| desktop
+    live --> output
     pipeline --> output
 ```
 
@@ -200,6 +232,8 @@ NINA_LLM_MODEL=your-served-model-id
 | System instructions and tool registration | [Persona](src/nina/persona.py) · [Agent](src/nina/agent.py) |
 | Time, weather, and web lookups | [Tools](src/nina/tools/) · [HTTP client](src/nina/http_client.py) |
 | Windows diagnostics, file names and app launchers | [Windows actions](src/nina/windows.py) · [Spoken text handling](src/nina/language.py) |
+| Voice commands, apps and Chrome | [Command phrases](src/nina/desktop_language.py) · [Apps and browser controls](src/nina/desktop_apps.py) |
+| Devices, sound and downloads | [Wireless devices](src/nina/desktop_wireless.py) · [Audio and music](src/nina/desktop_media.py) · [Downloads](src/nina/downloads.py) |
 | Saved facts and learned reply preferences | [Memory](src/nina/memory.py) · [Ranking](src/nina/ranking.py) · [Feedback](src/nina/feedback.py) |
 | Configuration and terminal commands | [Settings](src/nina/config.py) · [CLI](src/nina/__main__.py) |
 
@@ -253,7 +287,9 @@ NINA reads settings from the environment and a local `.env`. Set `NINA_USER_NAME
 | Variable | Default | What it controls |
 | --- | --- | --- |
 | `NINA_TOOLS` | `clock,weather,search,memory,feedback,windows` | Enabled tool groups. Connected rooms omit Windows actions. Use `none` for a conversation without tools. |
-| `NINA_WINDOWS_ACTIONS` | `pc_health,find_files,power_plan,open_calculator,open_notepad` | Windows actions preapproved for the local console and JSON CLI. |
+| `NINA_WINDOWS_ACTIONS` | See `nina windows list` | Preapproved Windows commands for local speech, console and JSON clients. An explicit list replaces the defaults. |
+| `NINA_DOWNLOAD_DIR` / `NINA_MUSIC_DIR` | Windows Downloads / Music | Absolute destination for direct downloads and folder to search for local songs. |
+| `NINA_ASSISTANT_NAME` | Saved name or `NINA` | Optional environment override for the name chosen with `nina name`. |
 | `NINA_TURN_PAUSE_MS` | `650` | End-of-speech pause for Gemini or minimum adaptive pause for the pipeline, from 200 to 2,000 milliseconds. |
 | `NINA_SEARCH_PROVIDER` | `duckduckgo` | The default covers entities and definitions. Use `tavily` with `TAVILY_API_KEY` for broader searches, or `none` to disable lookup. |
 | `NINA_MEMORY_PATH` | `.nina/memory.json` | File for facts saved across conversations. |
@@ -272,7 +308,8 @@ NINA reads settings from the environment and a local `.env`. Set `NINA_USER_NAME
 | --- | --- |
 | `nina doctor` / `nina prompt` | Check configuration and dependencies, or inspect the system prompt and greeting. |
 | `nina console` / `nina dev` | Talk in the terminal, or run a worker with hot reload for a room. |
-| `nina jarvis` / `nina jarvis --text` | Use a wake phrase and short follow-ups for local Windows commands, by microphone or keyboard. |
+| `nina listen` / `nina listen --text` | Keep the local assistant on standby by microphone or keyboard. `nina jarvis` is an alias. |
+| `nina name` / `nina name Nina` | Show your assistant name or save a new one. |
 | `nina start` / `nina download-files` | Start a production worker, or pre-download model files for a configured installation. |
 | `nina windows list` / `nina windows ACTION` | Inspect local approvals or run a named desktop action and return JSON. |
 | `nina memory list` | Inspect the saved labels and values. |

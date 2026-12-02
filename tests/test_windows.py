@@ -121,6 +121,8 @@ def test_windows_config_validates_approvals_and_roots() -> None:
         load_settings({"NINA_WINDOWS_ACTIONS": "run_anything"}, require_credentials=False)
     with pytest.raises(ConfigError, match="NINA_WINDOWS_SEARCH_ROOTS"):
         load_settings({"NINA_WINDOWS_SEARCH_ROOTS": "relative/path"}, require_credentials=False)
+    with pytest.raises(ConfigError, match="NINA_DOWNLOAD_DIR"):
+        load_settings({"NINA_DOWNLOAD_DIR": "relative/path"}, require_credentials=False)
     assert not load_settings({"NINA_TOOLS": "none"}, require_credentials=False).windows.actions
     assert not load_settings(
         {"NINA_WINDOWS_ACTIONS": "none"}, require_credentials=False

@@ -80,16 +80,18 @@ def test_windows_voice_tools_use_the_local_dispatcher(
     settings = load_settings(
         {
             "NINA_TOOLS": "windows",
-            "NINA_WINDOWS_ACTIONS": "find_files,pc_health",
+            "NINA_WINDOWS_ACTIONS": "find_files,pc_health,chrome_search",
             "NINA_WINDOWS_SEARCH_ROOTS": str(tmp_path),
         },
         require_credentials=False,
     )
     deps = ToolDeps(settings, FakeHttp({}), NullMemoryStore(), local_console=True)
     tools = {tool.__name__: tool for tool in build_tools(deps)}
-    assert set(tools) == {"find_files", "pc_health"}
+    assert set(tools) == {"find_files", "pc_health", "chrome_search"}
     (tmp_path / "notes.md").touch()
     assert "notes.md" in run(tools["find_files"](None, "notes dot m d"))
+    monkeypatch.setattr(windows.desktop_apps, "chrome_search", lambda q: windows.DesktopResult(q))
+    assert run(tools["chrome_search"](None, "C++ Essentials")) == "C++ Essentials"
     assert build_tools(replace(deps, local_console=False)) == []
 
 

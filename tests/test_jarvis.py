@@ -114,7 +114,9 @@ def test_text_cli_and_hosted_alias(monkeypatch: pytest.MonkeyPatch, capsys: Any)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="uses Windows desktop speech")
-def test_synthesized_dialogue_without_a_microphone(tmp_path: Path) -> None:
+def test_synthesized_dialogue_without_a_microphone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     clr = pytest.importorskip("clr")
     from nina.windows_speech import _ASSEMBLY, open_speech
 
@@ -152,11 +154,19 @@ def test_synthesized_dialogue_without_a_microphone(tmp_path: Path) -> None:
     dialog = Jarvis(
         load_settings(
             {
-                "NINA_WINDOWS_ACTIONS": "pc_health,find_files",
+                "NINA_WINDOWS_ACTIONS": "pc_health,find_files,open_app,volume",
                 "NINA_WINDOWS_SEARCH_ROOTS": str(docs),
             },
             require_credentials=False,
         )
+    )
+    monkeypatch.setattr(
+        windows.desktop_apps,
+        "installed_app",
+        lambda q, *, launch: windows.DesktopResult(f"Requested {q}" if launch else "Listed apps"),
+    )
+    monkeypatch.setattr(
+        windows.desktop_media, "volume", lambda q: windows.DesktopResult(f"Volume {q}")
     )
     wave = str(tmp_path / "wake.wav")
     with open_speech(dialog) as audio:
@@ -167,6 +177,8 @@ def test_synthesized_dialogue_without_a_microphone(tmp_path: Path) -> None:
             ("and the battery", "battery"),
             ("Jarvis, find a file", "What file name"),
             ("budget dot PDF", "budget.pdf"),
+            ("Nina, open Word", "Requested Word"),
+            ("volume down", "Volume down"),
             ("stand by", "Standing by"),
             ("status report", None),
             ("Jarvis, stop listening.", "Signing off"),

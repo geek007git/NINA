@@ -17,6 +17,7 @@ from typing import Any, Final
 from urllib.parse import urlsplit
 
 from .errors import ConfigError
+from .identity import saved_name
 from .windows import ACTION_HELP, DEFAULT_ACTIONS, WindowsSettings
 
 Env = Mapping[str, str]
@@ -261,6 +262,8 @@ def _flatten(settings: Settings) -> dict[str, Any]:
     flat["feedback_path"] = str(settings.feedback_path)
     flat["windows.actions"] = settings.windows.actions
     flat["windows.roots"] = tuple(str(root) for root in settings.windows.roots)
+    flat["windows.download_dir"] = str(settings.windows.download_dir)
+    flat["windows.music_dir"] = str(settings.windows.music_dir)
     for group_name in ("persona", "model", "memory"):
         group = getattr(settings, group_name)
         for slot in group.__slots__:
@@ -286,6 +289,7 @@ def load_settings(env: Env | None = None, *, require_credentials: bool = True) -
         ConfigError: if any value is missing or malformed. Every problem found is
             reported together.
     """
+    read_local_name = env is None or "NINA_NAME_PATH" in env
     env = os.environ if env is None else env
     r = _Reader(env)
 
@@ -310,7 +314,8 @@ def load_settings(env: Env | None = None, *, require_credentials: bool = True) -
 
     interests_raw = r.str_("NINA_INTERESTS")
     persona = PersonaSettings(
-        assistant_name=r.str_("NINA_ASSISTANT_NAME", "NINA"),
+        assistant_name=r.str_("NINA_ASSISTANT_NAME")
+        or (saved_name(env) if read_local_name else "NINA"),
         user_name=r.str_("NINA_USER_NAME", "Shan"),
         user_full_name=r.str_("NINA_USER_FULL_NAME", "Shanmuga Priyan"),
         interests=(
@@ -389,6 +394,14 @@ def load_settings(env: Env | None = None, *, require_credentials: bool = True) -
     else:
         roots = windows.roots
     actions = r.csv("NINA_WINDOWS_ACTIONS", DEFAULT_ACTIONS, tuple(ACTION_HELP))
+
+    def media_folder(key: str, default: Path) -> Path:
+        value = r.str_(key)
+        path = Path(value).expanduser() if value else default
+        if value and (not path.is_absolute() or ".." in path.parts):
+            r.problems.append(f"{key} needs an absolute folder path")
+        return path
+
     settings = Settings(
         livekit_url=livekit_url,
         livekit_api_key=r.str_("LIVEKIT_API_KEY", required=require_credentials),
@@ -398,7 +411,12 @@ def load_settings(env: Env | None = None, *, require_credentials: bool = True) -
         persona=persona,
         model=model,
         memory=memory,
-        windows=WindowsSettings(actions if "windows" in tools else (), roots),
+        windows=WindowsSettings(
+            actions if "windows" in tools else (),
+            roots,
+            media_folder("NINA_DOWNLOAD_DIR", windows.download_dir),
+            media_folder("NINA_MUSIC_DIR", windows.music_dir),
+        ),
         feedback_path=Path(r.str_("NINA_FEEDBACK_PATH", ".nina/feedback.sqlite3")).expanduser(),
         tools=tools,
         search_provider=search_provider,

@@ -5,9 +5,12 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from threading import Event
 
-from . import windows
+from . import desktop_language, windows
 from .config import Settings
+from .desktop_common import web_url
 from .errors import ToolError
 
 FOLLOW_UP_SECONDS = 12
@@ -46,10 +49,11 @@ _ACTIONS = {
     "open notepad": "open_notepad",
     "open file explorer": "open_explorer",
     "open task manager": "open_task_manager",
+    "open device manager": "open_device_manager",
     "open command prompt": "open_command_prompt",
 }
 POLITE_PREFIXES = ("could you please", "could you", "can you", "would you", "please")
-_POLITE = re.compile(r"^(?:" + "|".join(POLITE_PREFIXES) + ") ")
+_POLITE = re.compile(r"^(?:" + "|".join(POLITE_PREFIXES) + ") ", re.I)
 _FIND = re.compile(r"^(?:find|search for|look for)\s+(.+)$")
 _ORDINALS = ("first", "second", "third", "fourth", "fifth", "sixth")
 
@@ -67,10 +71,27 @@ class Jarvis:
         self.aliases = tuple(dict.fromkeys(("jarvis", _clean(settings.persona.assistant_name))))
         names = "|".join(re.escape(name) for name in self.aliases if name)
         self._address = re.compile(
-            rf"^(?:(?:hey|okay|ok)[\s,]+)?(?:{names})(?=$|[\s,.!?])[\s,.!?]*"
+            rf"^(?:(?:hey|okay|ok)[\s,]+)?(?:{names})(?=$|[\s,.!?])[\s,.!?]*", re.I
         )
         self.finished = False
+        self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="nina-download")
+        self._download: Future[windows.DesktopResult] | None = None
+        self._cancel_download = Event()
         self._stand_by()
+
+    def close(self) -> None:
+        self._cancel_download.set()
+        self._worker.shutdown(wait=False, cancel_futures=True)
+
+    def _download_status(self, cancel: bool = False) -> str:
+        if self._download is None:
+            return "There is no download in this session."
+        if self._download.done():
+            return self._download.result().message
+        if cancel:
+            self._cancel_download.set()
+            return "Canceling the current download."
+        return "The download is in progress."
 
     def _stand_by(self) -> None:
         self._deadline: float | None = None
@@ -123,7 +144,7 @@ class Jarvis:
                 if root.name
                 for ending in ("", " instead")
             )
-        return phrases
+        return list(dict.fromkeys([*phrases, *desktop_language.phrases(policy)]))
 
     def hear(self, transcript: str, confidence: float = 1.0) -> str | None:
         """Return a spoken reply, or silence for unaddressed speech in standby."""
@@ -132,16 +153,18 @@ class Jarvis:
         now = self.clock()
         if self._deadline is not None and now >= self._deadline:
             self._stand_by()
-        text = _clean(transcript)
-        if not text:
+        original = " ".join(transcript.split())
+        if not original:
             return None
-        address = self._address.match(text)
+        address = self._address.match(original)
         if address:
-            text = text[address.end() :]
+            original = original[address.end() :]
         elif self._deadline is None:
             return None
+        text = _clean(original)
         literal_text = text
         text = _POLITE.sub("", text).removesuffix(" please").strip()
+        original = re.sub(r"\s+please[.!?]?$", "", _POLITE.sub("", original), flags=re.I).strip()
         standby = text in _STANDBY or text.startswith(("don't ", "do not "))
         literal_name = self._awaiting_name and not address
         if confidence < 0.70 and (not literal_name or standby or text in _STOP):
@@ -160,11 +183,11 @@ class Jarvis:
             if literal_name:
                 # A dictated file name such as "open calculator" is data in this turn.
                 return self._find(literal_text)
-            return self._answer(text)
+            return self._answer(text, original)
         except ToolError as exc:
             return str(exc)
 
-    def _answer(self, text: str) -> str:
+    def _answer(self, text: str, original: str) -> str:
         policy = self.settings.windows
         if text in ("help", "what can you do"):
             examples = []
@@ -172,6 +195,7 @@ class Jarvis:
                 examples.append("status report")
             if "find_files" in policy.actions:
                 examples.append("find a file")
+            examples.extend(desktop_language.phrases(policy.actions))
             examples.extend(p for p, a in _ACTIONS.items() if a in policy.actions)
             if not examples:
                 return "Desktop actions are switched off in your local settings."
@@ -205,8 +229,36 @@ class Jarvis:
                 f"The system drive has {data['disk_free_bytes'] / 1024**3:.1f} gibibytes free."
             )
         action = _ACTIONS.get(re.sub(r"^(?:open|launch|start) (?:the )?", "open ", text))
-        if action:
+        if action and (
+            action in policy.actions
+            or not action.startswith("open_")
+            or "open_app" not in policy.actions
+        ):
             self._awaiting_name = False
+            return windows.run_action(policy, action).message
+
+        if text in ("download status", "cancel download") and "download_file" in policy.actions:
+            return self._download_status(text == "cancel download")
+        if command := desktop_language.parse(text, original):
+            self._awaiting_name = False
+            action, value = command
+            if action == "download_file" and action in policy.actions:
+                url = web_url(value, allow_domain=True)
+                if self._download is not None and not self._download.done():
+                    return (
+                        "A download is already in progress. Say download status or cancel download."
+                    )
+                self._cancel_download.clear()
+                self._download = self._worker.submit(
+                    windows.run_action,
+                    policy,
+                    action,
+                    query=url,
+                    cancel_download=self._cancel_download,
+                )
+                return "Download started. You can keep talking or ask for download status."
+            if value:
+                return windows.run_action(policy, action, query=value).message
             return windows.run_action(policy, action).message
 
         if text in ("find a file", "find my file", "find files"):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ctypes
 import os
 import re
@@ -14,8 +15,10 @@ import unicodedata
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from threading import Event
 
+from . import desktop_apps, desktop_media, desktop_wireless, downloads
+from .desktop_common import DesktopResult as DesktopResult
 from .errors import ToolError
 from .language import filename_terms, normalized_words
 
@@ -24,35 +27,85 @@ _APPS = {
     "open_notepad": ("Notepad", "notepad.exe"),
     "open_explorer": ("File Explorer", "explorer.exe"),
     "open_task_manager": ("Task Manager", "Taskmgr.exe"),
+    "open_device_manager": ("Device Manager", "mmc.exe"),
 }
 _DIAGNOSTICS = {
     "power_plan": ("Read the active Windows power plan.", "powercfg.exe", ("/getactivescheme",)),
     "hostname": ("Read the computer name.", "hostname.exe", ()),
 }
+QUERY_ACTIONS = {
+    "list_apps": "List installed apps. Pass an empty string or part of a name.",
+    "open_app": "Launch an installed Windows app by its Start menu name, such as Word or VS Code.",
+    "switch_app": "Bring an existing app to the front by app name or window title.",
+    "chrome_open": "Open an HTTP or HTTPS URL in the owner's regular Chrome profile.",
+    "chrome_search": "Search Google in Chrome for the given words.",
+    "chrome_link": "Follow a visible link or activate a download button in Chrome by its label.",
+    "chrome_control": "Control foreground Chrome with scroll down, scroll up, back, forward, "
+    "refresh, new tab, next tab or previous tab.",
+    "download_file": "Save a direct HTTP or HTTPS URL to Downloads. Preserve case.",
+    "wifi_connect": "Connect by Wi-Fi network name (SSID). Windows handles credentials.",
+    "bluetooth_connect": "Pair or reconnect a Bluetooth device by its displayed name.",
+    "volume": "Set output volume with get, up, down, mute, unmute or a percentage from 0 to 100.",
+    "play_music": "Play by title or artist. Search the Music folder, then YouTube Music.",
+    "media_control": "Choose play, pause, next or previous for the current player.",
+    "device_settings": "Open Windows settings for devices, printers, Bluetooth, Wi-Fi or sound.",
+}
+_RADIO_LISTS = {
+    "wifi_networks": "List nearby Wi-Fi networks and saved Wi-Fi profiles.",
+    "bluetooth_devices": "Discover paired and nearby Bluetooth devices.",
+}
 ACTION_HELP = {
     "pc_health": "Check this PC's CPU, memory, system drive, uptime and battery.",
     "find_files": "Find files by name in the owner's configured Windows folders.",
     "open_command_prompt": "Open an interactive Command Prompt for the owner to type in.",
+    "chrome_links": "List visible links and download buttons in the foreground Chrome page.",
+    **QUERY_ACTIONS,
+    **_RADIO_LISTS,
     **{key: desc for key, (desc, _, _) in _DIAGNOSTICS.items()},
     **{key: f"Launch {label} on this PC." for key, (label, _) in _APPS.items()},
 }
-DEFAULT_ACTIONS = ("pc_health", "find_files", "power_plan", "open_calculator", "open_notepad")
+DEFAULT_ACTIONS = (
+    "pc_health",
+    "find_files",
+    "power_plan",
+    "open_calculator",
+    "open_notepad",
+    "open_device_manager",
+    "chrome_links",
+    *QUERY_ACTIONS,
+    *_RADIO_LISTS,
+)
 
 
 def _user_folders() -> tuple[Path, ...]:
     return tuple(Path.home() / name for name in ("Desktop", "Documents", "Downloads"))
 
 
+def _known_folder(label: str, value: str) -> Path:
+    if os.name == "nt" and sys.platform == "win32":
+        import winreg
+
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+            ) as key:
+                path = Path(os.path.expandvars(winreg.QueryValueEx(key, value)[0]))
+                if path.is_absolute():
+                    return path
+        except OSError:
+            pass
+    return Path.home() / label
+
+
 @dataclass(frozen=True, slots=True)
 class WindowsSettings:
     actions: tuple[str, ...] = DEFAULT_ACTIONS
     roots: tuple[Path, ...] = field(default_factory=_user_folders)
-
-
-@dataclass
-class DesktopResult:
-    message: str
-    data: dict[str, Any] = field(default_factory=dict)
+    download_dir: Path = field(
+        default_factory=lambda: _known_folder("Downloads", "{374DE290-123F-4565-9164-39C4925E467B}")
+    )
+    music_dir: Path = field(default_factory=lambda: _known_folder("Music", "My Music"))
 
 
 def _system_directory() -> Path:
@@ -111,7 +164,9 @@ def _skip(info: os.stat_result) -> bool:
     return _is_link(info) or bool(getattr(info, "st_file_attributes", 0) & hidden)
 
 
-def find_files(roots: tuple[Path, ...], query: str, folder: str = "") -> DesktopResult:
+def find_files(
+    roots: tuple[Path, ...], query: str, folder: str = "", *, extensions: tuple[str, ...] = ()
+) -> DesktopResult:
     """Search names breadth-first, keeping both work and the spoken result bounded."""
     if len(query) > 160 or any(char in query for char in r'\/:*?"<>|'):
         raise ToolError("Give me a file name or a few words from it.")
@@ -175,6 +230,8 @@ def find_files(roots: tuple[Path, ...], query: str, folder: str = "") -> Desktop
                     name = unicodedata.normalize("NFKC", entry.name).casefold()
                     if not stat.S_ISREG(info.st_mode) or not name.endswith(suffix):
                         continue
+                    if extensions and path.suffix.casefold() not in extensions:
+                        continue
                     stem = " ".join(normalized_words(Path(name).stem))
                     # Match extensions too when the speaker says "budget PDF" without "dot".
                     searchable = stem + " " + Path(name).suffix.lstrip(".")
@@ -212,8 +269,9 @@ def _utility(action: str) -> DesktopResult:
     if action in _APPS:
         label, exe = _APPS[action]
         directory = system.parent if exe == "explorer.exe" else system
+        app_args = [str(system / "devmgmt.msc")] if action == "open_device_manager" else []
         subprocess.Popen(
-            [str(directory / exe)],
+            [str(directory / exe), *app_args],
             cwd=directory,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -240,20 +298,63 @@ def _utility(action: str) -> DesktopResult:
 
 
 def run_action(
-    policy: WindowsSettings, action: str, *, query: str = "", folder: str = ""
+    policy: WindowsSettings,
+    action: str,
+    *,
+    query: str = "",
+    folder: str = "",
+    cancel_download: Event | None = None,
 ) -> DesktopResult:
     """Dispatch an approved action under the local user's Windows account."""
     if sys.platform != "win32":
         raise ToolError("Windows actions need a local Windows session.")
     if action not in ACTION_HELP or action not in policy.actions:
         raise ToolError("That action is outside the local NINA_WINDOWS_ACTIONS approvals.")
-    if action != "find_files" and (query or folder):
+    if action != "find_files" and (folder or (query and action not in QUERY_ACTIONS)):
         raise ToolError("That Windows action takes no arguments.")
+    if action in QUERY_ACTIONS:
+        if any(ord(c) < 32 for c in query):
+            raise ToolError("Give me a single line for that command.")
+        query = query.strip()
+        limit = 8192 if action in ("chrome_open", "download_file") else 300
+        if len(query) > limit or (not query and action not in ("list_apps", "volume")):
+            raise ToolError("Give me a name, link or value for that command.")
     try:
         if action == "find_files":
             return find_files(policy.roots, query, folder)
         if action == "pc_health":
             return _pc_health()
+        if action in ("list_apps", "open_app"):
+            return desktop_apps.installed_app(query, launch=action == "open_app")
+        if action == "switch_app":
+            return desktop_apps.switch_app(query)
+        if action == "chrome_open":
+            return desktop_apps.open_chrome(query)
+        if action == "chrome_search":
+            return desktop_apps.chrome_search(query)
+        if action == "chrome_control":
+            return desktop_apps.chrome_control(query.casefold())
+        if action in ("chrome_link", "chrome_links"):
+            return desktop_apps.page_links(query)
+        if action == "download_file":
+            return downloads.download(query, policy.download_dir, cancel=cancel_download)
+        if action in ("wifi_networks", "wifi_connect"):
+            return asyncio.run(desktop_wireless.wifi(query))
+        if action in ("bluetooth_devices", "bluetooth_connect"):
+            return asyncio.run(desktop_wireless.bluetooth(query))
+        if action == "device_settings":
+            return desktop_wireless.device_settings(query)
+        if action == "volume":
+            return desktop_media.volume(query)
+        if action == "media_control":
+            return asyncio.run(desktop_media.media_control(query.casefold()))
+        if action == "play_music":
+            return desktop_media.play_music(query, policy.music_dir)
         return _utility(action)
-    except (OSError, subprocess.SubprocessError) as exc:
+    except ToolError:
+        raise
+    except ImportError as exc:
+        raise ToolError("Install the Windows dependencies with python -m pip install -e .") from exc
+    except Exception as exc:
+        # Windows, COM and WinRT bindings expose different native error classes.
         raise ToolError(f"Windows could not complete {action.replace('_', ' ')}.") from exc

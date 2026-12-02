@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from contextlib import ExitStack
 from typing import Any
@@ -30,7 +31,7 @@ from .logging_setup import configure_logging
 from .memory import MemoryStore
 from .persona import build_greeting, build_instructions
 
-OWN_COMMANDS = ("doctor", "prompt", "memory", "windows", "jarvis", "version")
+OWN_COMMANDS = ("doctor", "prompt", "memory", "windows", "jarvis", "listen", "name", "version")
 
 USAGE = f"""NINA {__version__} - a realtime voice assistant on LiveKit Agents.
 
@@ -39,6 +40,8 @@ Usage:
   nina console             Talk to NINA in the terminal, no LiveKit room needed
   nina jarvis              Say "Jarvis" for hands-free, on-device Windows commands
   nina jarvis --text       Type the same wake phrase and follow-ups
+  nina listen              Listen for your chosen wake name until you sign off
+  nina name NAME           Save your preferred assistant name on this PC
   nina start               Run a worker in production mode
   nina download-files      Pre-download model files (do this in your Dockerfile)
 
@@ -204,7 +207,9 @@ def cmd_windows(argv: list[str]) -> int:
     """Expose the same approved operations to local applications without a voice session."""
     parser = argparse.ArgumentParser(prog="nina windows")
     parser.add_argument("action", nargs="?", default="list", help="list or a named Windows action")
-    parser.add_argument("query", nargs="?", default="", help="file name or name fragments")
+    parser.add_argument(
+        "query", nargs="?", default="", help="app, text, URL, device name or control value"
+    )
     parser.add_argument("--folder", default="", help="configured search folder name")
     args = parser.parse_args(argv)
     _load_dotenv()
@@ -223,6 +228,8 @@ def cmd_windows(argv: list[str]) -> int:
                             for name, description in windows.ACTION_HELP.items()
                         },
                         "search_roots": [str(root) for root in policy.roots],
+                        "download_dir": str(policy.download_dir),
+                        "music_dir": str(policy.music_dir),
                     }
                 )
             )
@@ -236,6 +243,23 @@ def cmd_windows(argv: list[str]) -> int:
             {"ok": True, "action": args.action, "message": result.message, "data": result.data}
         )
     )
+    return 0
+
+
+def cmd_name(argv: list[str]) -> int:
+    from .identity import set_name
+
+    _load_dotenv()
+    if not argv:
+        print(load_settings(require_credentials=False).persona.assistant_name)
+        return 0
+    try:
+        name = set_name(os.environ, " ".join(argv))
+    except OSError as exc:
+        raise ToolError("I couldn't save the name in your local settings folder.") from exc
+    print(f"Saved {name} for new sessions.")
+    if (override := os.environ.get("NINA_ASSISTANT_NAME")) and override != name:
+        print(f"The current NINA_ASSISTANT_NAME override is {override}.")
     return 0
 
 
@@ -253,10 +277,15 @@ def cmd_jarvis(argv: list[str]) -> int:
     _load_dotenv()
     dialog = Jarvis(load_settings(require_credentials=False))
     with ExitStack() as stack:
+        stack.callback(dialog.close)
         audio = None if args.text else stack.enter_context(open_speech(dialog))
         if audio:
             audio.use_microphone()
-        print('Standing by. Try "Jarvis, status report." Press Ctrl+C to exit.', flush=True)
+        print(
+            f'Standing by. Try "{dialog.settings.persona.assistant_name}, status report." '
+            "Press Ctrl+C to exit.",
+            flush=True,
+        )
         while not dialog.finished:
             try:
                 transcript = audio.listen() if audio else (input(), 1.0)
@@ -306,7 +335,9 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_memory(argv[1:])
         if command == "windows":
             return cmd_windows(argv[1:])
-        if command == "jarvis":
+        if command == "name":
+            return cmd_name(argv[1:])
+        if command in ("jarvis", "listen"):
             return cmd_jarvis(argv[1:])
         return _delegate_to_livekit()
     except ConfigError as exc:

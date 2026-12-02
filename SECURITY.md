@@ -38,7 +38,7 @@ If they have not already been rotated:
 ## Local Windows access
 
 Desktop actions run under the signed-in Windows account in `nina console`,
-`nina jarvis`, and `nina windows`. Jarvis mode processes audio locally while the
+`nina listen` (also `nina jarvis`), and `nina windows`. Listen mode processes audio locally while the
 command is running and releases the microphone during playback. Standby clears
 the previous file-search context. Connected rooms receive the usual conversation tools. The
 worker checks the launch mode and LiveKit's local job flag before registering
@@ -46,7 +46,12 @@ desktop tools. Room names and spoken requests cannot grant access.
 
 `NINA_WINDOWS_ACTIONS` sets the named actions that can run automatically. File
 search returns matching names under `NINA_WINDOWS_SEARCH_ROOTS` and skips
-hidden entries, symbolic links and junctions. Diagnostic programs and app
-launchers use fixed Windows executable paths and arguments. The optional
-`open_command_prompt` action starts a terminal for keyboard input. Set
-`NINA_WINDOWS_ACTIONS=none` to turn off desktop access. [Configuration](.env.example)
+hidden entries, symbolic links and junctions. Diagnostics use fixed Windows
+programs and arguments. The `open_app` approval launches registered Start menu
+entries, including terminals. Chrome navigation checks which app has focus and
+uses fixed shortcuts or named links and download buttons inside the active page.
+Direct HTTP(S) downloads go into the owner's
+Downloads folder. Windows volumes that support named streams also receive an Internet zone marker. Existing files keep
+their names and contents. Nina asks Windows to collect network credentials and
+pairing confirmations. Set `NINA_WINDOWS_ACTIONS=none` to turn off desktop
+access. [Configuration](.env.example)

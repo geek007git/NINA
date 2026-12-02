@@ -252,8 +252,20 @@ def build_tools(deps: ToolDeps) -> list[Any]:
             command.__doc__ = windows.ACTION_HELP[action]
             return function_tool(guard(action)(command))
 
+        def desktop_query(action: str) -> Any:
+            async def command(context: RunContext, query: str) -> str:  # type: ignore[valid-type]
+                return (
+                    await asyncio.to_thread(windows.run_action, policy, action, query=query)
+                ).message
+
+            command.__name__ = action
+            command.__doc__ = windows.QUERY_ACTIONS[action]
+            return function_tool(guard(action)(command))
+
         for action in policy.actions:
-            if action != "find_files":
+            if action in windows.QUERY_ACTIONS:
+                tools.append(desktop_query(action))
+            elif action != "find_files":
                 tools.append(desktop_command(action))
 
         if "find_files" in policy.actions:

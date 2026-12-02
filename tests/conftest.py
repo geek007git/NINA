@@ -1,8 +1,8 @@
 """Shared test fixtures and fakes.
 
 The tools take an :class:`~nina.http_client.AsyncHttpClient`, so the whole
-network layer is replaced by :class:`FakeHttp` here. No test in this suite
-touches the network, which keeps them fast and deterministic in CI.
+network layer is replaced by :class:`FakeHttp` here. Download tests use a loopback
+server. The suite runs without external network access.
 """
 
 from __future__ import annotations
