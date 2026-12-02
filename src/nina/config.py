@@ -9,12 +9,15 @@ that only fails when someone is talking to it.
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final
+from urllib.parse import urlsplit
 
 from .errors import ConfigError
+from .windows import ACTION_HELP, DEFAULT_ACTIONS, WindowsSettings
 
 Env = Mapping[str, str]
 
@@ -24,7 +27,7 @@ PROVIDER_PIPELINE: Final = "pipeline"
 PROVIDERS: Final = (PROVIDER_GOOGLE_REALTIME, PROVIDER_PIPELINE)
 
 #: Tools that can be toggled via ``NINA_TOOLS``.
-ALL_TOOLS: Final = ("clock", "weather", "search", "memory", "feedback")
+ALL_TOOLS: Final = ("clock", "weather", "search", "memory", "feedback", "windows")
 
 DEFAULT_REALTIME_MODEL: Final = "gemini-3.8-live"
 DEFAULT_LLM_MODEL: Final = "google/gemini-3.8-flash"
@@ -162,8 +165,11 @@ class ModelSettings:
     stt_model: str = "deepgram/nova-3"
     stt_language: str = "multi"
     llm_model: str = DEFAULT_LLM_MODEL
+    llm_base_url: str = ""
+    llm_api_key: str = field(default="", repr=False)
     tts_model: str = "cartesia/sonic-2"
     tts_voice: str = ""
+    turn_pause_ms: int = 650
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +195,7 @@ class Settings:
     persona: PersonaSettings = field(default_factory=PersonaSettings)
     model: ModelSettings = field(default_factory=ModelSettings)
     memory: MemorySettings = field(default_factory=MemorySettings)
+    windows: WindowsSettings = field(default_factory=WindowsSettings)
 
     tools: tuple[str, ...] = ALL_TOOLS
     search_provider: str = "duckduckgo"
@@ -204,11 +211,18 @@ class Settings:
 
     @property
     def available_tools(self) -> tuple[str, ...]:
+        return self.tools_for_session(local_console=False)
+
+    def tools_for_session(self, *, local_console: bool) -> tuple[str, ...]:
         return tuple(
             name
             for name in self.tools
             if (name != "memory" or self.memory.enabled)
             and (name != "search" or self.search_provider != "none")
+            and (
+                name != "windows"
+                or (local_console and sys.platform == "win32" and self.windows.actions)
+            )
         )
 
     def with_overrides(self, **kwargs: Any) -> Settings:
@@ -245,6 +259,8 @@ def _flatten(settings: Settings) -> dict[str, Any]:
     """Flatten nested settings into ``group.field`` keys for logging."""
     flat: dict[str, Any] = {name: getattr(settings, name) for name in _TOP_LEVEL_FIELDS}
     flat["feedback_path"] = str(settings.feedback_path)
+    flat["windows.actions"] = settings.windows.actions
+    flat["windows.roots"] = tuple(str(root) for root in settings.windows.roots)
     for group_name in ("persona", "model", "memory"):
         group = getattr(settings, group_name)
         for slot in group.__slots__:
@@ -306,6 +322,30 @@ def load_settings(env: Env | None = None, *, require_credentials: bool = True) -
         greet_on_start=r.bool_("NINA_GREET_ON_START", True),
     )
 
+    llm_base_url = r.str_("NINA_LLM_BASE_URL")
+    llm_api_key = r.str_("NINA_LLM_API_KEY")
+    if llm_base_url:
+        try:
+            url = urlsplit(llm_base_url)
+            local = url.hostname in {"localhost", "127.0.0.1", "::1"}
+            if (
+                not url.hostname
+                or url.port == 0
+                or url.username is not None
+                or url.query
+                or url.fragment
+                or (url.scheme != "https" and not (local and url.scheme == "http"))
+            ):
+                raise ValueError
+            if (
+                provider == PROVIDER_PIPELINE
+                and require_credentials
+                and not local
+                and not llm_api_key
+            ):
+                r.problems.append("NINA_LLM_API_KEY is required for a hosted NINA_LLM_BASE_URL")
+        except ValueError:
+            r.problems.append("NINA_LLM_BASE_URL needs an HTTPS base URL or HTTP on localhost")
     model = ModelSettings(
         provider=provider,
         realtime_model=r.str_("NINA_REALTIME_MODEL", DEFAULT_REALTIME_MODEL),
@@ -314,8 +354,11 @@ def load_settings(env: Env | None = None, *, require_credentials: bool = True) -
         stt_model=r.str_("NINA_STT_MODEL", "deepgram/nova-3"),
         stt_language=r.str_("NINA_STT_LANGUAGE", "multi"),
         llm_model=r.str_("NINA_LLM_MODEL", DEFAULT_LLM_MODEL),
+        llm_base_url=llm_base_url,
+        llm_api_key=llm_api_key,
         tts_model=r.str_("NINA_TTS_MODEL", "cartesia/sonic-2"),
         tts_voice=r.str_("NINA_TTS_VOICE"),
+        turn_pause_ms=r.int_("NINA_TURN_PAUSE_MS", 650, lo=200, hi=2000),
     )
 
     memory = MemorySettings(
@@ -325,6 +368,27 @@ def load_settings(env: Env | None = None, *, require_credentials: bool = True) -
         max_value_chars=r.int_("NINA_MEMORY_MAX_VALUE_CHARS", 500, lo=16, hi=10_000),
     )
 
+    windows = WindowsSettings()
+    raw_roots = r.str_("NINA_WINDOWS_SEARCH_ROOTS")
+    if raw_roots:
+        try:
+            roots = tuple(
+                dict.fromkeys(
+                    Path(value.strip()).expanduser()
+                    for value in raw_roots.split(";")
+                    if value.strip()
+                )
+            )
+        except RuntimeError:
+            roots = ()
+        if not roots or any(
+            not root.is_absolute() or root.drive.startswith("\\\\") or ".." in root.parts
+            for root in roots
+        ):
+            r.problems.append("NINA_WINDOWS_SEARCH_ROOTS needs absolute local folder paths")
+    else:
+        roots = windows.roots
+    actions = r.csv("NINA_WINDOWS_ACTIONS", DEFAULT_ACTIONS, tuple(ACTION_HELP))
     settings = Settings(
         livekit_url=livekit_url,
         livekit_api_key=r.str_("LIVEKIT_API_KEY", required=require_credentials),
@@ -334,6 +398,7 @@ def load_settings(env: Env | None = None, *, require_credentials: bool = True) -
         persona=persona,
         model=model,
         memory=memory,
+        windows=WindowsSettings(actions if "windows" in tools else (), roots),
         feedback_path=Path(r.str_("NINA_FEEDBACK_PATH", ".nina/feedback.sqlite3")).expanduser(),
         tools=tools,
         search_provider=search_provider,

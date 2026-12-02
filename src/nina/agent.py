@@ -18,7 +18,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from . import compat
+from . import compat, windows
 from .config import Settings
 from .errors import NinaError, ToolError
 from .feedback import FeedbackStore, feedback_update, last_exchange
@@ -48,9 +48,14 @@ class ToolDeps:
     settings: Settings
     http: AsyncHttpClient
     memory: MemoryStore
+    local_console: bool = False
+
+    @property
+    def available_tools(self) -> tuple[str, ...]:
+        return self.settings.tools_for_session(local_console=self.local_console)
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> ToolDeps:
+    def from_settings(cls, settings: Settings, *, local_console: bool = False) -> ToolDeps:
         """Build the default dependency set from configuration."""
         if settings.memory.enabled:
             memory: MemoryStore = MemoryStore(
@@ -65,6 +70,7 @@ class ToolDeps:
             settings=settings,
             http=HttpxClient(timeout=settings.http_timeout),
             memory=memory,
+            local_console=local_console,
         )
 
     async def aclose(self) -> None:
@@ -235,6 +241,42 @@ def build_tools(deps: ToolDeps) -> list[Any]:
 
         tools.extend(function_tool(fn) for fn in (remember, recall, forget, list_memories))
 
+    if "windows" in deps.available_tools:
+        policy = settings.windows
+
+        def desktop_command(action: str) -> Any:
+            async def command(context: RunContext) -> str:  # type: ignore[valid-type]
+                return (await asyncio.to_thread(windows.run_action, policy, action)).message
+
+            command.__name__ = action
+            command.__doc__ = windows.ACTION_HELP[action]
+            return function_tool(guard(action)(command))
+
+        for action in policy.actions:
+            if action != "find_files":
+                tools.append(desktop_command(action))
+
+        if "find_files" in policy.actions:
+
+            @guard("find_files")
+            async def find_files(
+                context: RunContext,
+                query: str,
+                folder: str = "",  # type: ignore[valid-type]
+            ) -> str:
+                """Find local Windows files by name or extension, including spoken spellings.
+
+                Args:
+                    query: File name or words to match, for example "budget dot PDF".
+                    folder: Optional configured folder name such as Downloads.
+                """
+                result = await asyncio.to_thread(
+                    windows.run_action, policy, "find_files", query=query, folder=folder
+                )
+                return result.message
+
+            tools.append(function_tool(find_files))
+
     if settings.tool_enabled("feedback"):
         model_id, ranker = default_ranker()
         specs = [ToolSpec.from_schema(compat.tool_schema(tool)) for tool in tools]
@@ -296,7 +338,7 @@ def build_agent(deps: ToolDeps) -> Any:
     """Construct the :class:`Agent` subclass instance for a session."""
     agents = compat.load_agents()
     settings = deps.settings
-    instructions = build_instructions(settings.persona, tools=settings.available_tools)
+    instructions = build_instructions(settings.persona, tools=deps.available_tools)
 
     class NinaAgent(agents.Agent):  # type: ignore[misc, name-defined]
         """NINA, as the agent framework sees her."""

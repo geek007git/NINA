@@ -13,7 +13,9 @@ awkward parts are deliberate:
 from __future__ import annotations
 
 import inspect
+import sys
 from collections.abc import Collection
+from functools import partial
 from typing import Any
 
 from . import compat, providers
@@ -42,34 +44,34 @@ def _load_dotenv() -> None:
 def _room_kwargs(session: Any, noise_filter: Any | None) -> dict[str, Any]:
     """Build the room-options keyword for whichever ``session.start`` we have.
 
-    Returns an empty dict when no noise filter is configured or when the
-    installed version exposes neither known keyword, since noise cancellation is
-    an enhancement rather than a requirement.
+    Keep video input off with or without a noise filter.
     """
-    if noise_filter is None:
-        return {}
-
     agents = compat.load_agents()
     try:
         params: Collection[str] = inspect.signature(session.start).parameters
     except (TypeError, ValueError):  # pragma: no cover - defensive
         params = ()
 
-    if "room_input_options" in params:
-        room_input_options = getattr(agents, "RoomInputOptions", None)
-        if room_input_options is not None:
-            return {"room_input_options": room_input_options(noise_cancellation=noise_filter)}
-
     if "room_options" in params:
         room_io = getattr(agents, "room_io", None)
         if room_io is not None:
             return {
                 "room_options": room_io.RoomOptions(
-                    audio_input=room_io.AudioInputOptions(noise_cancellation=noise_filter)
+                    audio_input=room_io.AudioInputOptions(noise_cancellation=noise_filter),
+                    video_input=False,
                 )
             }
 
-    logger.warning("this livekit-agents build exposes no room options; skipping noise filter")
+    if "room_input_options" in params:
+        room_input_options = getattr(agents, "RoomInputOptions", None)
+        if room_input_options is not None:
+            return {
+                "room_input_options": room_input_options(
+                    noise_cancellation=noise_filter, video_enabled=False
+                )
+            }
+
+    logger.warning("this livekit-agents build exposes no room options")
     return {}
 
 
@@ -97,7 +99,9 @@ def _attach_metrics(session: Any, ctx: Any) -> None:
         add_shutdown(_log_usage)
 
 
-async def entrypoint(ctx: Any, settings: Settings | None = None) -> None:
+async def entrypoint(
+    ctx: Any, settings: Settings | None = None, *, local_console: bool = False
+) -> None:
     """Run one NINA session for one room.
 
     Args:
@@ -117,7 +121,9 @@ async def entrypoint(ctx: Any, settings: Settings | None = None) -> None:
         extra={"room": room_name, "stack": providers.describe(settings)},
     )
 
-    deps = ToolDeps.from_settings(settings)
+    # Console jobs are simulated locally. A real room, even one called "console-room",
+    # must never inherit access to the worker's desktop.
+    deps = ToolDeps.from_settings(settings, local_console=local_console and ctx.is_fake_job())
 
     add_shutdown = getattr(ctx, "add_shutdown_callback", None)
     if callable(add_shutdown):
@@ -126,7 +132,7 @@ async def entrypoint(ctx: Any, settings: Settings | None = None) -> None:
     # The realtime provider needs the system prompt at construction time; the
     # pipeline provider ignores it and takes it from the agent instead.
     session_kwargs = providers.build_session_kwargs(
-        settings, build_instructions(settings.persona, tools=settings.available_tools)
+        settings, build_instructions(settings.persona, tools=deps.available_tools)
     )
     session = agents.AgentSession(**session_kwargs)
     _attach_metrics(session, ctx)
@@ -155,14 +161,13 @@ async def entrypoint(ctx: Any, settings: Settings | None = None) -> None:
     logger.info("session started", extra={"room": room_name})
 
 
-def build_worker_options(settings: Settings) -> Any:
+def build_worker_options(settings: Settings, *, local_console: bool = False) -> Any:
     """Build ``WorkerOptions`` bound to our entrypoint."""
     agents = compat.load_agents()
 
-    async def _entrypoint(ctx: Any) -> None:
-        await entrypoint(ctx, settings)
-
-    return agents.WorkerOptions(entrypoint_fnc=_entrypoint)
+    return agents.WorkerOptions(
+        entrypoint_fnc=partial(entrypoint, settings=settings, local_console=local_console)
+    )
 
 
 def run() -> None:
@@ -181,7 +186,7 @@ def run() -> None:
     )
 
     agents = compat.load_agents()
-    worker_options = build_worker_options(settings)
+    worker_options = build_worker_options(settings, local_console=sys.argv[1:2] == ["console"])
     if not hasattr(agents, "cli"):  # pragma: no cover - defensive
         raise NinaError("livekit.agents has no cli module")
     agents.cli.run_app(worker_options)

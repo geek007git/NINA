@@ -103,6 +103,24 @@ def load_realtime_model_cls() -> Any:
     return cls
 
 
+def google_turn_config(pause_ms: int) -> Any:
+    from google.genai import types
+
+    return types.RealtimeInputConfig(
+        automatic_activity_detection=types.AutomaticActivityDetection(silence_duration_ms=pause_ms)
+    )
+
+
+def load_compatible_llm(*, model: str, base_url: str, api_key: str) -> Any:
+    try:
+        from livekit.plugins import openai
+    except ImportError as exc:
+        raise LiveKitUnavailableError(
+            'the custom LLM endpoint needs the optional plugin. Run pip install -e ".[compatible]"'
+        ) from exc
+    return openai.LLM(model=model, base_url=base_url, api_key=api_key or "local")
+
+
 def load_noise_cancellation(mode: str) -> Any | None:
     """Return a noise-cancellation filter instance, or ``None``.
 

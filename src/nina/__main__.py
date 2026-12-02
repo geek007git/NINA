@@ -17,17 +17,19 @@ Own commands:
 
 from __future__ import annotations
 
+import argparse
+import json
 import sys
 from typing import Any
 
-from . import __version__
+from . import __version__, windows
 from .config import Settings, load_settings
-from .errors import ConfigError, NinaError
+from .errors import ConfigError, NinaError, ToolError
 from .logging_setup import configure_logging
 from .memory import MemoryStore
 from .persona import build_greeting, build_instructions
 
-OWN_COMMANDS = ("doctor", "prompt", "memory", "version")
+OWN_COMMANDS = ("doctor", "prompt", "memory", "windows", "version")
 
 USAGE = f"""NINA {__version__} - a realtime voice assistant on LiveKit Agents.
 
@@ -42,6 +44,10 @@ Usage:
   nina memory list         Show saved memories
   nina memory forget KEY   Delete one saved memory
   nina memory clear        Delete all saved memories
+  nina windows list        List the local desktop actions and their approvals as JSON
+  nina windows ACTION      Run an approved Windows action and print JSON
+  nina windows find_files "NAME" [--folder FOLDER]
+                           Find files by name in configured folders
   nina version             Print the version
 
 Configuration is read from the environment and from a local .env file.
@@ -108,9 +114,19 @@ def cmd_doctor() -> int:
     if settings is not None:
         from . import providers  # noqa: PLC0415 - keeps `doctor` usable without LiveKit
 
+        if settings.model.provider == "pipeline" and settings.model.llm_base_url:
+            deps_ok = (
+                _check_import("custom LLM endpoint plugin", "livekit.plugins.openai") and deps_ok
+            )
+        if "windows" in settings.tools_for_session(local_console=True) and (
+            "pc_health" in settings.windows.actions
+        ):
+            deps_ok = _check_import("Windows health checks", "psutil") and deps_ok
         print("Summary:")
         print(f"  stack:  {providers.describe(settings)}")
-        print(f"  tools:  {', '.join(settings.tools) or 'none'}")
+        print(f"  room tools:  {', '.join(settings.available_tools) or 'none'}")
+        if "windows" in settings.tools_for_session(local_console=True):
+            print(f"  Windows console actions: {', '.join(settings.windows.actions)}")
         print(f"  memory: {settings.memory.path if settings.memory.enabled else 'disabled'}")
         print(f"  user:   {settings.persona.user_name}")
         print()
@@ -181,6 +197,45 @@ def cmd_memory(argv: list[str]) -> int:
     return 2
 
 
+def cmd_windows(argv: list[str]) -> int:
+    """Expose the same approved operations to local applications without a voice session."""
+    parser = argparse.ArgumentParser(prog="nina windows")
+    parser.add_argument("action", nargs="?", default="list", help="list or a named Windows action")
+    parser.add_argument("query", nargs="?", default="", help="file name or name fragments")
+    parser.add_argument("--folder", default="", help="configured search folder name")
+    args = parser.parse_args(argv)
+    _load_dotenv()
+    try:
+        policy = load_settings(require_credentials=False).windows
+        if args.action == "list":
+            if args.query or args.folder:
+                raise ToolError("Listing Windows actions takes no arguments.")
+            print(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "platform_supported": sys.platform == "win32",
+                        "actions": {
+                            name: {"description": description, "approved": name in policy.actions}
+                            for name, description in windows.ACTION_HELP.items()
+                        },
+                        "search_roots": [str(root) for root in policy.roots],
+                    }
+                )
+            )
+            return 0
+        result = windows.run_action(policy, args.action, query=args.query, folder=args.folder)
+    except NinaError as exc:
+        print(json.dumps({"ok": False, "action": args.action, "message": str(exc)}))
+        return 1
+    print(
+        json.dumps(
+            {"ok": True, "action": args.action, "message": result.message, "data": result.data}
+        )
+    )
+    return 0
+
+
 def _delegate_to_livekit() -> int:
     """Hand control to LiveKit's CLI for dev/start/console/download-files."""
     from .runtime import run  # noqa: PLC0415 - imported only when actually running
@@ -212,6 +267,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_prompt()
         if command == "memory":
             return cmd_memory(argv[1:])
+        if command == "windows":
+            return cmd_windows(argv[1:])
         return _delegate_to_livekit()
     except ConfigError as exc:
         _print_err(str(exc))

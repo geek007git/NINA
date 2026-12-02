@@ -10,13 +10,15 @@ import hashlib
 import json
 import math
 import re
+import zlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib.resources import files
 from typing import Any
 
-_WORDS = re.compile(r"[^\W_]+", re.UNICODE)
+from .language import normalized_words
+
 _STOP_WORDS = (
     "a an and are as at be by can could do for from get how i in is it me my of on or "
     "please the this to what which with would you your"
@@ -29,10 +31,22 @@ _LIMITATION = re.compile(
 
 
 def _tokens(text: str) -> set[str]:
-    text = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", text)
-    words = set(_WORDS.findall(text.casefold())) - _STOP
+    words = set(normalized_words(text)) - _STOP
     # "25th" in a transcript and 25 in a proposed call express the same value.
     return words | set(re.findall(r"\d+", text))
+
+
+def _phrase_features(words: list[str], width: int) -> tuple[float, ...]:
+    """Signed feature hashing keeps word and adjacent-word evidence small and portable."""
+    values = [0.0] * width
+    previous = ""
+    for word in words:
+        for term in (word, previous + " " + word) if previous else (word,):
+            code = zlib.crc32(term.encode("utf-8"))
+            values[code % width] += -1.0 if code & 0x80000000 else 1.0
+        previous = word
+    norm = math.hypot(*values) or 1.0
+    return tuple(value / norm for value in values)
 
 
 def _coverage(terms: set[str], evidence: set[str]) -> float:
@@ -121,7 +135,7 @@ def features(question: str, reply: str, tools: Sequence[ToolSpec]) -> tuple[floa
             help_terms = _tokens(tool.parameter_help.get(key, ""))
             described_slot = max(described_slot, _coverage(words - query, label | help_terms))
 
-    return (
+    grounding = (
         float(bool(tools)),
         min(len(tools) / 5, 1.0),
         name_match,
@@ -146,6 +160,11 @@ def features(question: str, reply: str, tools: Sequence[ToolSpec]) -> tuple[floa
         matched_tool / count,
         new_slot,
         described_slot,
+    )
+    return (
+        grounding
+        + _phrase_features(normalized_words(question), 64)
+        + _phrase_features(normalized_words(reply), 128)
     )
 
 

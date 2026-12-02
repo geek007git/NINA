@@ -31,6 +31,20 @@ If they have not already been rotated:
 - The memory store at `NINA_MEMORY_PATH` holds whatever a user asked NINA to
   remember, in plaintext JSON. Treat it as personal data: it is gitignored by
   default, and it should not be committed or shipped inside an image.
-- Tool output is model-controlled text spoken back to the user. It is never
-  executed, and no tool in this repository runs shell commands, reads arbitrary
-  files, or writes anywhere except the configured memory path.
+- The feedback database at `NINA_FEEDBACK_PATH` stores numerical preference updates
+  scoped to the configured user and model. A hosted speech or language provider
+  receives the conversation and any tool results used during that conversation.
+
+## Local Windows access
+
+Desktop actions run under the signed-in Windows account in `nina console` and
+`nina windows`. Connected rooms receive the usual conversation tools. The
+worker checks the launch mode and LiveKit's local job flag before registering
+desktop tools. Room names and spoken requests cannot grant access.
+
+`NINA_WINDOWS_ACTIONS` sets the named actions that can run automatically. File
+search returns matching names under `NINA_WINDOWS_SEARCH_ROOTS` and skips
+hidden entries, symbolic links and junctions. Diagnostic programs and app
+launchers use fixed Windows executable paths and arguments. The optional
+`open_command_prompt` action starts a terminal for keyboard input. Set
+`NINA_WINDOWS_ACTIONS=none` to turn off desktop access. [Configuration](.env.example)

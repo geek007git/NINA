@@ -2,11 +2,11 @@
 
 [![CI status for the main branch](https://github.com/geek007git/NINA/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/geek007git/NINA/actions/workflows/ci.yml?query=branch%3Amain)
 
-Ask “Will I need a jacket in Chennai today?” and NINA can check the forecast before answering aloud. Tell her how you take your coffee, and she can remember it in your next conversation. NINA is a Python voice assistant built on LiveKit Agents, with Gemini Live handling speech by default.
+Ask “How much space is left on my PC?” and NINA can read the system drive and answer aloud. Say “Find my budget dot PDF in Downloads,” and she can look for the file by name. NINA is a Python voice assistant built on LiveKit Agents. She can also look up the forecast, remember a preference, and learn from a correction.
 
 ![A speaker and an assistant face each other across teal and amber sound waves.](docs/assets/nina-conversation.jpg)
 
-[Quick start](#quick-start) · [Try the tools](#what-she-can-do) · [Give feedback](#giving-feedback) · [Follow a voice turn](#architecture) · [See benchmark results](#measuring-model-quality)
+[Quick start](#quick-start) · [Try the tools](#what-she-can-do) · [Windows controls](#windows-controls) · [Give feedback](#giving-feedback) · [Follow a voice turn](#architecture) · [See benchmark results](#measuring-model-quality)
 
 ## Quick start
 
@@ -62,6 +62,53 @@ nina console
 | “Look up what a theremin is.” | `search` turns a DuckDuckGo instant answer into a short spoken explanation. Select Tavily for broader web search. |
 | “Remember that I take my coffee black.” | `memory` saves a labelled fact. Ask “How do I take my coffee?” in a later session to recall it. You can also ask NINA to update or forget it. |
 | “That was helpful.” | `feedback` attaches the rating to the last completed answer and adjusts how the local reply ranker scores future choices. |
+| “What’s using more right now, CPU or memory?” | In the Windows console, `pc_health` takes a fresh reading and can also report system drive space, battery level, and uptime. |
+| “Find my meeting notes in Documents.” | `find_files` returns up to six matching paths, with exact names first. It reports when a large or inaccessible folder made the search partial. |
+
+### Windows controls
+
+On a Windows PC, try the same actions from PowerShell before connecting a voice provider. These commands print JSON and work without API keys. Install the package for the `psutil` dependency used by the health check.
+
+```powershell
+python agent.py windows pc_health
+python agent.py windows power_plan
+python agent.py windows find_files "budget dot P D F" --folder Downloads
+python agent.py windows list
+```
+
+In `nina console` the same actions run when you ask for them. Out of the box, you can also say “Open Calculator” or “Open Notepad.” Desktop actions are available in a local Windows console or to a program running the CLI on that PC. When your local console uses a hosted model, its provider can receive the matching file names or readings used to answer.
+
+<details>
+<summary><strong>Choose apps, search folders, and automatic approvals</strong></summary>
+
+Put the actions you want in your local `.env`, then restart the console. With the example below, “Open Calculator” launches Calculator immediately and “Open Command Prompt” opens a window where you can type. The configured list is the complete set of approvals.
+
+```dotenv
+NINA_WINDOWS_ACTIONS=pc_health,find_files,power_plan,open_calculator,open_notepad,open_command_prompt
+NINA_WINDOWS_SEARCH_ROOTS=C:\Projects;D:\Audio
+```
+
+File search defaults to **Desktop**, **Documents**, and **Downloads** under your home folder. Use the folder setting for redirected folders or project drives. You can ask for part of a name, a literal extension such as `.pdf`, or a spoken spelling such as “twenty five dot P D F.” Search reads names, skips hidden entries and directory links, and returns paths relative to the configured roots.
+
+`nina windows list` includes the available app launchers, diagnostics, approvals, and search roots. `NINA_WINDOWS_ACTIONS=none` switches off desktop actions. The optional `hostname` and `power_plan` diagnostics have fixed arguments. Keyboard input in a Command Prompt you open belongs to you.
+
+</details>
+
+<details>
+<summary><strong>Use Windows actions from another API or local application</strong></summary>
+
+Invoke the CLI with an argument list from a local process. A successful action returns `ok`, `message` and structured `data`. A denied or failed action returns `ok: false` and a nonzero exit status.
+
+```python
+import json
+import subprocess
+
+result = subprocess.run(["nina", "windows", "pc_health"], capture_output=True, text=True)
+reply = json.loads(result.stdout)
+print(reply["data"]["disk_free_bytes"] if reply["ok"] else reply["message"])
+```
+
+</details>
 
 ### Giving feedback
 
@@ -76,7 +123,7 @@ If NINA ever guesses the city, say “That was wrong. You should have asked whic
 
 </details>
 
-When the voice model is unsure how to proceed, it can give `choose_reply` two to six alternatives. A local feedforward neural network (FNN) ranks the feasible replies using the question, the available tools, and evidence for proposed arguments. The voice model makes any selected tool call.
+When the voice model is unsure how to proceed, it can give `choose_reply` two to six alternatives. A local feedforward neural network (FNN) ranks feasible replies using the available tools, evidence for arguments, and learned patterns of words and adjacent word pairs. It recognizes “twenty-five” and “25” as the same value and preserves negation in speech. The voice model makes any selected tool call. Feedback is tied to the checkpoint that received it, so each retrained model starts with its own preference adjustments.
 
 | What you want to keep | Where it goes by default |
 | --- | --- |
@@ -96,6 +143,7 @@ flowchart TD
     session --> pipeline["Speech to text → LLM → text to speech"]
     live <--> tools["Enabled tools and local ranker"]
     pipeline <--> tools
+    tools <--> desktop["Approved Windows actions in local console"]
     live --> output["You hear the reply"]
     pipeline --> output
 ```
@@ -107,6 +155,21 @@ flowchart TD
 | `google_realtime` (default) | Gemini Live handles speech input and output in one session. | `NINA_REALTIME_MODEL` defaults to `gemini-3.8-live`. `NINA_VOICE` defaults to `Puck`. |
 | `pipeline` | LiveKit Inference runs separate transcription, language model, and speech synthesis stages. | `NINA_STT_MODEL`, `NINA_LLM_MODEL`, and `NINA_TTS_MODEL` select each stage. The default LLM is `google/gemini-3.8-flash`. |
 
+Both paths accept audio and keep room video input disabled. `NINA_TURN_PAUSE_MS` defaults to 650 milliseconds. Gemini uses it to detect the end of speech. The pipeline adapts to pauses between that minimum and three seconds. Increase the minimum if NINA speaks before you finish dictating file names. [LiveKit turn handling](https://docs.livekit.io/agents/logic/turns/tuning/) · [Gemini Live audio settings](https://ai.google.dev/gemini-api/docs/live-guide)
+
+<details>
+<summary><strong>Connect a hosted or local Chat Completions model</strong></summary>
+
+Install `python -m pip install -e ".[compatible]"`. Choose an endpoint that supports streaming and function calls, and set the model ID it serves. A loopback server can run without an API key. For a hosted HTTPS endpoint, set `NINA_LLM_API_KEY` locally. LiveKit still handles transcription and speech synthesis and needs its usual credentials.
+
+```dotenv
+NINA_PROVIDER=pipeline
+NINA_LLM_BASE_URL=http://127.0.0.1:8000/v1
+NINA_LLM_MODEL=your-served-model-id
+```
+
+</details>
+
 <details>
 <summary><strong>Find the code behind a voice turn</strong></summary>
 
@@ -115,6 +178,7 @@ flowchart TD
 | Session startup, provider selection, and SDK compatibility | [Runtime](src/nina/runtime.py) · [Providers](src/nina/providers.py) · [Compatibility](src/nina/compat.py) |
 | System instructions and tool registration | [Persona](src/nina/persona.py) · [Agent](src/nina/agent.py) |
 | Time, weather, and web lookups | [Tools](src/nina/tools/) · [HTTP client](src/nina/http_client.py) |
+| Windows diagnostics, file names and app launchers | [Windows actions](src/nina/windows.py) · [Spoken text handling](src/nina/language.py) |
 | Saved facts and learned reply preferences | [Memory](src/nina/memory.py) · [Ranking](src/nina/ranking.py) · [Feedback](src/nina/feedback.py) |
 | Configuration and terminal commands | [Settings](src/nina/config.py) · [CLI](src/nina/__main__.py) |
 
@@ -126,19 +190,20 @@ If a place lookup fails, the tool returns a sentence NINA can say aloud. Unexpec
 
 ## Measuring model quality
 
-On NVIDIA’s **When2Call** multiple-choice test, the bundled FNN picked the correct next reply on **34 more questions** than a linear baseline trained on the same examples. The task is to choose a written reply given a question and a set of tools.
+On NVIDIA’s **When2Call** multiple-choice test, the bundled FNN picked the correct next reply on **769 more questions** than the previous NINA checkpoint. Each item supplies a written question, available tools, and four candidate replies.
 
 | Model | Correct first choices | Top-1 accuracy | Macro-F1 |
 | --- | ---: | ---: | ---: |
-| Trained linear baseline | 1,921 / 3,652 | 52.60% | 37.26% |
-| **NINA feedforward ranker** | **1,955 / 3,652** | **53.53%** | **39.47%** |
+| Previous NINA FNN | 1,955 / 3,652 | 53.53% | 39.47% |
+| Linear baseline with word and phrase features | 2,591 / 3,652 | 70.95% | 53.13% |
+| **NINA FNN with word and phrase features** | **2,724 / 3,652** | **74.59%** | **55.81%** |
 
-Macro-F1 gives each response category equal weight. NVIDIA reports 52.4 macro-F1 for its MNM 8B dataset-RPO model in the published comparison. VoiceBench measures the full assistant from spoken input and maintains a separate leaderboard. [When2Call results](https://github.com/NVIDIA/When2Call#results) · [VoiceBench](https://matthewcym.github.io/VoiceBench/)
+Macro-F1 gives each response category equal weight. These are local measurements of candidate selection. VoiceBench measures the full assistant from spoken input and maintains a separate leaderboard. [When2Call results](https://github.com/NVIDIA/When2Call#results) · [VoiceBench](https://matthewcym.github.io/VoiceBench/)
 
 <details>
 <summary><strong>Reproduce the results or retrain the ranker</strong></summary>
 
-Two preference pairs shared a question with the official test set and were excluded. Splitting the remaining pairs by question gave 8,063 for training and 935 for validation. Both models used the same features and tool-availability checks. Validation loss determined which weights to keep.
+Two preference pairs shared a question with the official test set and were excluded. Splitting the remaining pairs by question gave 8,063 for training and 935 for validation. The current linear and feedforward models share the same 216 inputs and tool-availability checks. Validation loss determined which weights to keep. The FNN’s validation preference loss fell from 0.1509 to 0.1064.
 
 Create `.nina/when2call/` and save the pinned files there as `train.jsonl` and `test.jsonl`. [Training preferences](https://huggingface.co/datasets/nvidia/When2Call/resolve/0582f7749df63a96fdc3070932e83e72396ace53/train/when2call_train_pref.jsonl) · [MCQ test set](https://huggingface.co/datasets/nvidia/When2Call/resolve/0582f7749df63a96fdc3070932e83e72396ace53/test/when2call_test_mcq.jsonl) · [Dataset card and CC BY 4.0 license](https://huggingface.co/datasets/nvidia/When2Call)
 
@@ -166,7 +231,9 @@ NINA reads settings from the environment and a local `.env`. Set `NINA_USER_NAME
 
 | Variable | Default | What it controls |
 | --- | --- | --- |
-| `NINA_TOOLS` | `clock,weather,search,memory,feedback` | Comma-separated tool groups exposed to the model. Use `none` for a conversation without tools. |
+| `NINA_TOOLS` | `clock,weather,search,memory,feedback,windows` | Enabled tool groups. Connected rooms omit Windows actions. Use `none` for a conversation without tools. |
+| `NINA_WINDOWS_ACTIONS` | `pc_health,find_files,power_plan,open_calculator,open_notepad` | Windows actions preapproved for the local console and JSON CLI. |
+| `NINA_TURN_PAUSE_MS` | `650` | End-of-speech pause for Gemini or minimum adaptive pause for the pipeline, from 200 to 2,000 milliseconds. |
 | `NINA_SEARCH_PROVIDER` | `duckduckgo` | The default covers entities and definitions. Use `tavily` with `TAVILY_API_KEY` for broader searches, or `none` to disable lookup. |
 | `NINA_MEMORY_PATH` | `.nina/memory.json` | File for facts saved across conversations. |
 | `NINA_FEEDBACK_PATH` | `.nina/feedback.sqlite3` | Database for local preference updates. |
@@ -185,6 +252,7 @@ NINA reads settings from the environment and a local `.env`. Set `NINA_USER_NAME
 | `nina doctor` / `nina prompt` | Check configuration and dependencies, or inspect the system prompt and greeting. |
 | `nina console` / `nina dev` | Talk in the terminal, or run a worker with hot reload for a room. |
 | `nina start` / `nina download-files` | Start a production worker, or pre-download model files for a configured installation. |
+| `nina windows list` / `nina windows ACTION` | Inspect local approvals or run a named desktop action and return JSON. |
 | `nina memory list` | Inspect the saved labels and values. |
 | `nina memory forget KEY` / `nina memory clear` | Remove one fact by label, or clear all saved facts. |
 | `nina version` / `nina --help` | Show the installed version or command overview. |
@@ -201,7 +269,7 @@ ruff format --check .
 mypy
 ```
 
-Tests use a fake HTTP client and an injected clock, so they run offline without API keys. GitHub Actions runs the suite on Python 3.10–3.13, checks linting, formatting and types, installs the package, and builds the Docker image. With Make installed, `make check` runs linting, type checking, and tests locally. [CI runs](https://github.com/geek007git/NINA/actions/workflows/ci.yml) · [Contributing](CONTRIBUTING.md)
+Tests use a fake HTTP client and an injected clock, so they run offline without API keys. On Windows, the suite also exercises the native health check, power-plan command and junction handling. GitHub Actions runs the suite on Linux with Python 3.10–3.13, checks linting, formatting and types, installs the package and builds the Docker image. [CI runs](https://github.com/geek007git/NINA/actions/workflows/ci.yml) · [Contributing](CONTRIBUTING.md)
 
 ## Deployment
 

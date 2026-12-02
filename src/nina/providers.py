@@ -42,7 +42,10 @@ def build_session_kwargs(settings: Settings, instructions: str) -> dict[str, Any
     provider = settings.model.provider
 
     if provider == PROVIDER_GOOGLE_REALTIME:
-        return {"llm": _build_google_realtime(settings, instructions)}
+        return {
+            "llm": _build_google_realtime(settings, instructions),
+            "turn_handling": {"turn_detection": "realtime_llm"},
+        }
 
     if provider == PROVIDER_PIPELINE:
         return _build_pipeline(settings)
@@ -62,6 +65,7 @@ def _build_google_realtime(settings: Settings, instructions: str) -> Any:
         "voice": model.voice,
         "temperature": model.temperature,
         "instructions": instructions,
+        "realtime_input_config": compat.google_turn_config(model.turn_pause_ms),
     }
     if settings.google_api_key:
         kwargs["api_key"] = settings.google_api_key
@@ -80,10 +84,24 @@ def _build_pipeline(settings: Settings) -> dict[str, Any]:
     if model.tts_voice:
         tts_kwargs["voice"] = model.tts_voice
 
+    llm = (
+        compat.load_compatible_llm(
+            model=model.llm_model, base_url=model.llm_base_url, api_key=model.llm_api_key
+        )
+        if model.llm_base_url
+        else inference.LLM(model.llm_model)
+    )
     return {
         "stt": inference.STT(model.stt_model, language=model.stt_language),
-        "llm": inference.LLM(model.llm_model),
+        "llm": llm,
         "tts": inference.TTS(model.tts_model, **tts_kwargs),
+        "turn_handling": {
+            "endpointing": {
+                "mode": "dynamic",
+                "min_delay": model.turn_pause_ms / 1000,
+                "max_delay": 3.0,
+            },
+        },
     }
 
 
