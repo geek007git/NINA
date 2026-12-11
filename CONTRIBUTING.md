@@ -19,7 +19,7 @@ mypy
 pytest
 ```
 
-Or `make check`.
+Or `make check`. The checks do not require voice-provider credentials. If you test with the microphone or Windows controls, note the OS and what you verified manually.
 
 ## How the code is organised
 
@@ -51,3 +51,9 @@ logic belongs in a plain function that `agent.py` can wrap instead.
 - Docstrings explain *why*, not *what* — the code says what.
 - Anything spoken aloud gets written the way a person says it: no markdown, no
   symbols, no leading zeros in times.
+
+## Before you submit
+
+- Explain what changed and what checks you ran. Use synthetic transcripts or redacted logs to show the behavior.
+- Never include `.env`, API keys, recordings, or chat logs from real users. For a new fixture or dataset, record its source, version, license, and attribution.
+- See [LICENSE](LICENSE) for the project’s MIT terms and [SECURITY.md](SECURITY.md) for private security reporting.
